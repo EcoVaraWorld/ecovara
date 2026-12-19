@@ -1,0 +1,51 @@
+# ECOVARA on a host that already runs Coolify's Traefik proxy (docker network: coolify).
+# From the repo root on the server (/opt/ecovara):
+#   docker compose -f deploy/docker-compose.yml -p ecovara up -d --build
+# TLS is issued by the host's Traefik (Let's Encrypt HTTP-01) once DNS points here:
+#   A @ -> server IPv4   and   A www -> server IPv4
+services:
+  ecovara:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: ecovara:latest
+    container_name: ecovara
+    restart: unless-stopped
+    environment:
+      JUNGLE_SEED: ecovara
+    volumes:
+      # the world (SQLite) and online backups live on the host, not in the container
+      - ${ECOVARA_DATA:-/opt/ecovara/data}:/app/data
+      - ${ECOVARA_BACKUPS:-/opt/ecovara/backups}:/app/backups
+    networks:
+      - coolify
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: coolify
+      # HTTP -> HTTPS for apex and www
+      traefik.http.middlewares.ecovara-https.redirectscheme.scheme: https
+      traefik.http.middlewares.ecovara-https.redirectscheme.permanent: "true"
+      traefik.http.routers.ecovara-http.entrypoints: http
+      traefik.http.routers.ecovara-http.rule: 'Host(`ecovara.world`) || Host(`www.ecovara.world`)'
+      traefik.http.routers.ecovara-http.middlewares: ecovara-https
+      # apex: HTTPS, Let's Encrypt via the proxy's certresolver
+      traefik.http.routers.ecovara.entrypoints: https
+      traefik.http.routers.ecovara.rule: 'Host(`ecovara.world`)'
+      traefik.http.routers.ecovara.tls: "true"
+      traefik.http.routers.ecovara.tls.certresolver: letsencrypt
+      traefik.http.routers.ecovara.service: ecovara
+      # www -> apex
+      traefik.http.middlewares.ecovara-www.redirectregex.regex: '^https?://www\.ecovara\.world/(.*)'
+      traefik.http.middlewares.ecovara-www.redirectregex.replacement: 'https://ecovara.world/$$1'
+      traefik.http.middlewares.ecovara-www.redirectregex.permanent: "true"
+      traefik.http.routers.ecovara-www.entrypoints: https
+      traefik.http.routers.ecovara-www.rule: 'Host(`www.ecovara.world`)'
+      traefik.http.routers.ecovara-www.tls: "true"
+      traefik.http.routers.ecovara-www.tls.certresolver: letsencrypt
+      traefik.http.routers.ecovara-www.middlewares: ecovara-www
+      traefik.http.routers.ecovara-www.service: ecovara
+      # the app inside the container
+      traefik.http.services.ecovara.loadbalancer.server.port: "8787"
+networks:
+  coolify:
+    external: true

@@ -1,0 +1,17 @@
+# Caddy v2 — automatic HTTPS for ecovara.world.
+# Install: copy to /etc/caddy/Caddyfile, then `systemctl reload caddy`.
+# DNS must point ecovara.world (and www) at this server before the first request.
+
+ecovara.world {
+	# Compress static assets and JSON; leave the SSE stream (/api/events) raw and unbuffered.
+	@compress not path /api/events
+	encode @compress zstd gzip
+
+	reverse_proxy 127.0.0.1:8787 {
+		flush_interval -1
+	}
+}
+
+www.ecovara.world {
+	redir https://ecovara.world{uri} permanent
+}

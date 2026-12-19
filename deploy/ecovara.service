@@ -1,0 +1,33 @@
+[Unit]
+Description=ECOVARA - a world that lives on its own
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=ecovara
+Group=ecovara
+WorkingDirectory=/opt/ecovara
+Environment=NODE_ENV=production
+Environment=PORT=8787
+Environment=HOST=127.0.0.1
+Environment=JUNGLE_DB=/opt/ecovara/data/ecovara.db
+EnvironmentFile=-/opt/ecovara/.env
+ExecStart=/opt/ecovara/node_modules/.bin/tsx server.ts --prod
+Restart=always
+RestartSec=3
+KillSignal=SIGTERM
+TimeoutStopSec=20
+
+# hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+ReadWritePaths=/opt/ecovara/data
+
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,13 @@
+node_modules/
+dist/
+.env
+data/
+backups/
+test-results/
+*.log
+*.tgz
+
+# local-only — never publish
+deploy/LIVE.md
+FENN.md
+Pictures logos/desktop.ini

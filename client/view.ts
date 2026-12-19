@@ -1,0 +1,763 @@
+import * as T from "three";
+import { Batch, PI } from "./art";
+import { altitude, drawAnimal } from "./animals";
+import { forest, water } from "./forest";
+import { clamp, ground, hash, p, shore, dist, type Point } from "../world/land";
+import { day, kinds, year } from "../world/species";
+import type { Snapshot, Visible } from "../world/sim";
+export function mount(
+  canvas: HTMLCanvasElement,
+  select: (id: number) => void,
+  release: () => void,
+) {
+  const scene = new T.Scene(),
+    camera = new T.PerspectiveCamera(45, 1, 0.04, 540);
+  const renderer = new T.WebGLRenderer({
+    canvas,
+    antialias: true,
+    powerPreference: "high-performance",
+  });
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = T.PCFShadowMap;
+  const sun = new T.DirectionalLight(0xffebc2, 2.4);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(1536, 1536);
+  Object.assign(sun.shadow.camera, {
+    left: -13,
+    right: 13,
+    top: 13,
+    bottom: -13,
+    near: 1,
+    far: 90,
+  });
+  sun.shadow.camera.updateProjectionMatrix();
+  sun.shadow.bias = -0.0004;
+  sun.shadow.normalBias = 0.025;
+  const hemi = new T.HemisphereLight(0xe3f7ff, 0xc3ce9b, 1.58),
+    rim = new T.DirectionalLight(0xffedcf, 1.1);
+  const fill = new T.PointLight("#fff1cf", 4.2, 8, 1.8);
+  scene.add(fill);
+  const fog = new T.FogExp2(0xa3cad3, 0.028);
+  scene.fog = fog;
+  scene.add(sun, sun.target, hemi, rim);
+  const skyMat = new T.ShaderMaterial({
+    side: T.BackSide,
+    depthWrite: false,
+    uniforms: {
+      base: { value: new T.Color() },
+      top: { value: new T.Color() },
+      sunDir: { value: new T.Vector3(-0.4, 0.35, -0.85).normalize() },
+      moonDir: { value: new T.Vector3(0.42, 0.46, 0.78).normalize() },
+      night: { value: 0 },
+      sun: { value: 0 },
+      cloud: { value: 0.42 },
+      storm: { value: 0 },
+      flash: { value: 0 },
+      clock: { value: 0 },
+    },
+    vertexShader: `varying vec3 dir;void main(){dir=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
+    fragmentShader: `varying vec3 dir;uniform vec3 base,top,sunDir,moonDir;uniform float night,sun,cloud,storm,flash,clock;
+float h21(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+float n2(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h21(i),h21(i+vec2(1.,0.)),f.x),mix(h21(i+vec2(0.,1.)),h21(i+vec2(1.,1.)),f.x),f.y);}
+float fbm(vec2 p){float v=0.,a=.5;for(int i=0;i<4;i++){v+=a*n2(p);p=p*2.03+17.;a*=.5;}return v;}
+void main(){
+ vec3 v=normalize(dir);
+ float h=smoothstep(-.08,.65,v.y);
+ vec3 col=mix(base,top,h);
+ vec2 sc=floor(v.xy*520.);
+ float star=fract(sin(dot(sc,vec2(127.1,311.7)))*43758.54);
+ col+=night*step(.9985,star)*h*vec3(.82,.9,1.);
+ float sd=distance(v,sunDir);
+ col+=vec3(1.,.92,.65)*sun*(1.-smoothstep(.044,.048,sd)+.32*exp(-sd*8.));
+ float md=distance(v,moonDir);
+ col+=vec3(.8,.88,1.)*night*(1.-smoothstep(.024,.029,md)+.1*exp(-md*15.));
+ float cover=smoothstep(-.02,.22,v.y);
+ vec2 uv=v.xz/max(v.y+.38,.12)*.85;
+ float drift=clock*.016;
+ float c=fbm(uv*1.35+vec2(drift,drift*.37))+.35*fbm(uv*2.7-vec2(drift*1.9,drift*.5));
+ float lo=.99-cloud*.58;
+ float dens=smoothstep(lo,lo+.36,c)*cover;
+ vec3 lit=mix(vec3(.11,.15,.26),vec3(.97,.97,.96),clamp(sun+.22-storm*.6,0.,1.));
+ lit=mix(lit,vec3(.3,.34,.4),storm*.72);
+ col=mix(col,lit,dens*(.42+cloud*.5));
+ col+=vec3(.72,.8,1.)*flash*(.22+dens*.9);
+ gl_FragColor=vec4(col,1.);
+ #include <colorspace_fragment>
+}`,
+  });
+  const sky = new T.Mesh(new T.SphereGeometry(350, 32, 16), skyMat);
+  scene.add(sky);
+
+  // Rain streaks and drifting leaves — plain JS buffers wrapped around the view.
+  const RAIN_MAX = 1100,
+    rainPos = new Float32Array(RAIN_MAX * 6),
+    rainSeed = new Float32Array(RAIN_MAX * 4);
+  for (let i = 0; i < RAIN_MAX; i++) {
+    const k = i * 4;
+    rainSeed[k] = hash(i, "rx");
+    rainSeed[k + 1] = hash(i, "rz");
+    rainSeed[k + 2] = hash(i, "rs");
+    rainSeed[k + 3] = hash(i, "rl");
+  }
+  const rainGeo = new T.BufferGeometry(),
+    rainAttr = new T.BufferAttribute(rainPos, 3),
+    rainMat = new T.LineBasicMaterial({
+      color: 0xdcefff,
+      transparent: true,
+      opacity: 0.5,
+      depthWrite: false,
+    }),
+    rain = new T.LineSegments(rainGeo, rainMat);
+  rainAttr.setUsage(T.DynamicDrawUsage);
+  rainGeo.setAttribute("position", rainAttr);
+  rain.frustumCulled = false;
+  rain.visible = false;
+  scene.add(rain);
+  function updateRain(
+    t: number,
+    weather: number,
+    at: T.Vector3,
+    flash: number,
+  ) {
+    const on = weather === 3 || weather === 4;
+    rain.visible = on;
+    if (!on) return;
+    const storm = weather === 4,
+      n = storm ? RAIN_MAX : Math.floor(RAIN_MAX * 0.52),
+      box = 38,
+      hgt = 24,
+      slant = storm ? 0.5 : 0.22,
+      fall = storm ? 1.32 : 1;
+    for (let i = 0; i < n; i++) {
+      const k = i * 4,
+        o = i * 6,
+        x0 = rainSeed[k],
+        z0 = rainSeed[k + 1],
+        speed = 17 + rainSeed[k + 2] * 10,
+        len = (0.45 + rainSeed[k + 3] * 0.6) * (storm ? 1.3 : 1),
+        y = at.y + 13 - ((x0 * hgt + t * speed * fall) % hgt),
+        x = at.x + ((z0 * box + t * slant * 9 * fall) % box) - box / 2,
+        z =
+          at.z +
+          ((rainSeed[k + 2] * box + t * slant * 3.4 * fall) % box) -
+          box / 2;
+      rainPos[o] = x;
+      rainPos[o + 1] = y;
+      rainPos[o + 2] = z;
+      rainPos[o + 3] = x + slant * len;
+      rainPos[o + 4] = y - len;
+      rainPos[o + 5] = z + slant * 0.35 * len;
+    }
+    rainGeo.setDrawRange(0, n * 2);
+    rainAttr.needsUpdate = true;
+    rainMat.opacity = (storm ? 0.66 : 0.48) + clamp(flash) * 0.25;
+    rainMat.color
+      .set(storm ? "#c3dcff" : "#e4f2ff")
+      .lerp(new T.Color("#ffffff"), clamp(flash));
+  }
+  const LEAF_MAX = 90,
+    leafPos = new Float32Array(LEAF_MAX * 3),
+    leafSeed = new Float32Array(LEAF_MAX * 4);
+  for (let i = 0; i < LEAF_MAX; i++) {
+    const k = i * 4;
+    leafSeed[k] = hash(i, "lx");
+    leafSeed[k + 1] = hash(i, "lz");
+    leafSeed[k + 2] = hash(i, "ly");
+    leafSeed[k + 3] = hash(i, "lp");
+  }
+  const leafGeo = new T.BufferGeometry(),
+    leafAttr = new T.BufferAttribute(leafPos, 3),
+    leafMat = new T.PointsMaterial({
+      color: 0x9bc653,
+      size: 0.14,
+      sizeAttenuation: true,
+      transparent: true,
+      opacity: 0.9,
+      depthWrite: false,
+    }),
+    leaves = new T.Points(leafGeo, leafMat);
+  leafAttr.setUsage(T.DynamicDrawUsage);
+  leafGeo.setAttribute("position", leafAttr);
+  leaves.frustumCulled = false;
+  leaves.visible = false;
+  scene.add(leaves);
+  function updateLeaves(t: number, weather: number, at: T.Vector3) {
+    const force = weather === 4 ? 1 : weather === 3 ? 0.62 : weather === 1 ? 0.5 : 0;
+    leaves.visible = force > 0;
+    if (!force) return;
+    const n = weather === 4 ? LEAF_MAX : Math.floor(LEAF_MAX * 0.62),
+      box = 32,
+      speed = 1.8 + force * 5.2;
+    for (let i = 0; i < n; i++) {
+      const k = i * 4,
+        o = i * 3,
+        x = at.x + ((leafSeed[k] * box + t * speed * 0.94) % box) - box / 2,
+        z = at.z + ((leafSeed[k + 1] * box + t * speed * 0.34) % box) - box / 2;
+      leafPos[o] = x;
+      leafPos[o + 1] =
+        at.y -
+        0.8 +
+        leafSeed[k + 2] * 7 +
+        Math.sin(t * (1.4 + leafSeed[k + 3] * 2) + i) * 0.9;
+      leafPos[o + 2] = z;
+    }
+    leafGeo.setDrawRange(0, n);
+    leafAttr.needsUpdate = true;
+    leafMat.size = 0.11 + force * 0.06;
+  }
+  const updateForest = forest(scene),
+    updateWater = water(scene);
+  const animalMat = new T.MeshStandardMaterial({
+    roughness: 0.92,
+    flatShading: true,
+  });
+  const animals = new Batch(animalMat, true),
+    fx = new Batch(new T.MeshBasicMaterial({ side: T.DoubleSide }), true),
+    fruit = new Batch(animalMat, true);
+  const shade = new Batch(
+    new T.MeshBasicMaterial({
+      transparent: true,
+      opacity: 0.36,
+      depthWrite: false,
+    }),
+    true,
+  );
+  scene.add(animals.root, fx.root, shade.root, fruit.root);
+  let snapshot: Snapshot,
+    focus = 1,
+    follow = true,
+    yaw = 0.34,
+    pitch = 0.206,
+    zoom = 3.66,
+    targetZoom = zoom,
+    drag = false,
+    px = 0,
+    py = 0,
+    traveled = 0,
+    prev = 0,
+    quality = 1.35,
+    lastQuality = 0,
+    slow = 0,
+    compact = false;
+  const look = new T.Vector3(),
+    center = new T.Vector3(),
+    desired = new T.Vector3();
+  const current = new Map<number, Visible>();
+  const hits: { id: number; x: number; y: number; r: number; d: number }[] = [];
+  function resize() {
+    camera.aspect = canvas.clientWidth / canvas.clientHeight;
+    camera.fov = camera.aspect < 0.85 ? 59 : 45;
+    camera.updateProjectionMatrix();
+    renderer.setPixelRatio(Math.min(devicePixelRatio, quality));
+    renderer.setSize(canvas.clientWidth, canvas.clientHeight, false);
+  }
+  window.addEventListener("resize", resize);
+  resize();
+  function pan(x: number, y: number) {
+    if (follow) {
+      follow = false;
+      release();
+    }
+    const speed = zoom * 0.0016;
+    center.x = clamp(
+      center.x + speed * (-x * Math.cos(yaw) - y * Math.sin(yaw)),
+      -108,
+      108,
+    );
+    center.z = clamp(
+      center.z + speed * (x * Math.sin(yaw) - y * Math.cos(yaw)),
+      -108,
+      108,
+    );
+    center.y = ground(center.x, center.z) + 0.55;
+  }
+  const contacts = new Map<number, Point>();
+  let pinch = 0;
+  canvas.onpointerdown = (e) => {
+    contacts.set(e.pointerId, p(e.clientX, e.clientY));
+    drag = true;
+    canvas.setPointerCapture(e.pointerId);
+    px = e.clientX;
+    py = e.clientY;
+    traveled = 0;
+  };
+  canvas.oncontextmenu = (e) => e.preventDefault();
+  canvas.onpointermove = (e) => {
+    if (!drag) return;
+    contacts.set(e.pointerId, p(e.clientX, e.clientY));
+    let dx = e.clientX - px,
+      dy = e.clientY - py;
+    traveled += Math.abs(dx) + Math.abs(dy);
+    if (contacts.size > 1) {
+      const [a, b] = Array.from(contacts.values()),
+        d = dist(a, b);
+      if (pinch) adjust(pinch / d);
+      pinch = d;
+    } else if (e.buttons === 2 || e.shiftKey || (!follow && e.buttons === 1))
+      pan(dx, dy);
+    else {
+      yaw -= dx * 0.006;
+      pitch = clamp(pitch + dy * 0.005, 0.028, 1.53);
+    }
+    px = e.clientX;
+    py = e.clientY;
+  };
+  canvas.onpointerup = (e) => {
+    contacts.delete(e.pointerId);
+    drag = false;
+    pinch = 0;
+    if (traveled < 6 && e.button === 0) {
+      const a = hits
+        .filter((h) => Math.hypot(h.x - e.clientX, h.y - e.clientY) < h.r)
+        .sort((a, b) => a.d - b.d)[0];
+      if (a) select(a.id);
+    }
+  };
+  canvas.onpointercancel = () => {
+    drag = false;
+    contacts.clear();
+    pinch = 0;
+  };
+  function adjust(factor: number) {
+    targetZoom = clamp(targetZoom * factor, 1.95, 175);
+  }
+  canvas.onwheel = (e) => {
+    e.preventDefault();
+    adjust(Math.exp(clamp(e.deltaY * 0.0015, -1, 1)));
+  };
+  function key(e: KeyboardEvent) {
+    if ((e.target as Element)?.closest("input,dialog")) return;
+    if (e.key === "=" || e.key === "+") adjust(0.75);
+    if (e.key === "-") adjust(1.33);
+    if (e.key.startsWith("Arrow")) {
+      e.preventDefault();
+      pan(
+        e.key === "ArrowLeft" ? 32 : e.key === "ArrowRight" ? -32 : 0,
+        e.key === "ArrowUp" ? 32 : e.key === "ArrowDown" ? -32 : 0,
+      );
+    }
+  }
+  window.addEventListener("keydown", key);
+  const cameraFocus = new T.Vector3();
+  // Clip foreground foliage around the sight line while keeping the canopy intact elsewhere.
+  const handled = new Set<T.Material>();
+  scene.traverse((o) => {
+    if (
+      !(o instanceof T.InstancedMesh) ||
+      o.parent === animals.root ||
+      !(o.material instanceof T.MeshLambertMaterial) ||
+      handled.has(o.material)
+    )
+      return;
+    const mat = o.material;
+    handled.add(mat);
+    const original = mat.onBeforeCompile.bind(mat);
+    mat.onBeforeCompile = (shader, ren) => {
+      original(shader, ren);
+      shader.uniforms.subject = { value: cameraFocus };
+      shader.vertexShader =
+        "uniform vec3 subject;\n" +
+        shader.vertexShader.replace(
+          "#include <project_vertex>",
+          `
+ vec3 delta=subject-cameraPosition;float fraction=dot(instanceMatrix[3].xyz-cameraPosition,delta)/max(dot(delta,delta),0.01);
+ vec3 nearest=cameraPosition+delta*clamp(fraction,0.,1.);
+ if(length(delta)<45. && fraction<1.08 && distance(nearest.xz,instanceMatrix[3].xz)<min(3.0,0.48+0.17*length(delta)) && instanceMatrix[3].y>subject.y-1.2 && (instanceMatrix[1].y>0.35 || instanceMatrix[3].y>subject.y-.3))transformed=vec3(0.);
+ #include <project_vertex>`,
+        );
+    };
+    mat.customProgramCacheKey = () => String(handled.size) + "-" + mat.uuid;
+  });
+  let ready = false,
+    received = 0;
+  const previous = new Map<number, Point>();
+  function frame(ms: number) {
+    requestAnimationFrame(frame);
+    if (!snapshot || document.hidden) return;
+    const dt = clamp((ms - prev) / 1000, 0.001, 0.48);
+    prev = ms;
+    const t = ms * 0.001;
+    const blend = 1 - Math.exp(-dt * 3.3);
+    for (const a of snapshot.animals) {
+      const v = current.get(a.id);
+      if (!v) {
+        current.set(a.id, { ...a });
+        continue;
+      }
+      const from = previous.get(a.id) ?? a,
+        progress = clamp((ms - received) / 1000);
+      const x = from.x + (a.x - from.x) * progress,
+        z = from.z + (a.z - from.z) * progress,
+        angle =
+          v.angle +
+          Math.atan2(Math.sin(a.angle - v.angle), Math.cos(a.angle - v.angle)) *
+            blend;
+      Object.assign(v, a, {
+        x,
+        z,
+        angle,
+        moving: a.moving || Math.hypot(a.x - x, a.z - z) > 0.035,
+      });
+    }
+    const hero =
+      current.get(focus) ??
+      current.get(snapshot.fox) ??
+      current.values().next().value;
+    if (!hero) return;
+    const size = (a: Visible) =>
+      kinds[a.kind].size *
+      (0.56 +
+        0.44 *
+          clamp((snapshot.time - a.born) / Math.min(year * 4, a.life * 0.12)));
+    const s = size(hero),
+      level = snapshot.level;
+    const hour =
+        ((((snapshot.time + snapshot.origin) % day) + day) % day) / 3600,
+      weather = snapshot.weather,
+      elev = Math.sin(((hour - 6) * PI) / 12),
+      daylight = clamp(elev * 2 + 0.17),
+      stormW = weather === 4,
+      rainW = weather === 3,
+      mistW = weather === 2,
+      heatW = weather === 5,
+      dim = stormW ? 0.32 : rainW ? 0.5 : mistW ? 0.78 : heatW ? 0.88 : 1,
+      light = daylight * dim,
+      warm =
+        clamp(1 - Math.min(Math.abs(hour - 6.5), Math.abs(hour - 17.5)) * 0.7) *
+        (rainW || stormW ? 0.25 : 1);
+    let flash = 0;
+    if (stormW) {
+      const w = t * 0.62,
+        seg = Math.floor(w),
+        u = w - seg;
+      if (hash(seg, "bolt") < 0.22)
+        flash =
+          Math.max(0, 1 - u * 10) +
+          0.6 * Math.max(0, 1 - Math.abs(u - 0.17) * 16);
+    }
+    if (follow)
+      center.set(
+        hero.x,
+        altitude(hero, t, level) + s * (hero.act === "Sleeping" ? 0.37 : 0.59),
+        hero.z,
+      );
+    if (!ready) {
+      look.copy(center);
+      ready = true;
+    }
+    look.lerp(center, 1 - Math.exp(-dt * 6));
+    zoom += (targetZoom - zoom) * blend;
+    const d =
+      zoom *
+      (1 + (Math.max(0.52, s) - 1) * clamp((14 - zoom) / 10)) *
+      (camera.aspect < 0.85 ? 1.33 : 1);
+    const angle = Math.max(
+        pitch,
+        Math.min(1.46, 0.17 + Math.max(0, zoom - 5) * 0.025),
+      ),
+      reach = Math.cos(angle) * d;
+    desired.set(
+      look.x + reach * Math.sin(yaw),
+      look.y + Math.sin(angle) * d,
+      look.z + reach * Math.cos(yaw),
+    );
+    desired.y = Math.max(
+      desired.y,
+      ground(desired.x, desired.z) + 0.45,
+      level + 0.32,
+    );
+    fill.position
+      .copy(look)
+      .add(new T.Vector3(1.1, 1.7, 1.55).multiplyScalar(Math.max(0.7, s)));
+    fill.color.set("#8fb0ff").lerp(new T.Color("#fff1cf"), clamp(light));
+    fill.intensity =
+      zoom < 14 ? (0.5 + light * 5.3) * Math.max(0.7, s) ** 1.8 : 0;
+    camera.position.copy(desired);
+    camera.lookAt(look);
+    camera.updateMatrixWorld();
+    cameraFocus.copy(look);
+    const dayFog = [
+      "#b2dfd9",
+      "#b6dde2",
+      "#d6e8e3",
+      "#8ea5b0",
+      "#5e6c7a",
+      "#f1d5a4",
+    ][weather] ?? "#b2dfd9";
+    fog.color
+      .set("#070f1e")
+      .lerp(new T.Color(dayFog), clamp(light * 1.2))
+      .lerp(new T.Color("#ffb178"), warm * 0.42)
+      .lerp(new T.Color("#dbe8ff"), clamp(flash * 0.5));
+    fog.density =
+      ((stormW ? 0.047 : rainW ? 0.04 : mistW ? 0.064 : heatW ? 0.02 : 0.022) +
+        (1 - daylight) * 0.006) /
+      (1 + zoom * 0.021);
+    sky.position.copy(camera.position);
+    skyMat.uniforms.base.value.copy(fog.color);
+    skyMat.uniforms.top.value
+      .set("#040a16")
+      .lerp(
+        new T.Color(
+          stormW
+            ? "#3a4552"
+            : rainW
+              ? "#687f90"
+              : mistW
+                ? "#aac3c7"
+                : heatW
+                  ? "#8ac4ef"
+                  : "#58baf1",
+        ),
+        light,
+      );
+    skyMat.uniforms.night.value = clamp(1 - daylight * 3.2);
+    skyMat.uniforms.sun.value = clamp(
+      daylight * (stormW ? 0.12 : rainW ? 0.3 : mistW ? 0.4 : 1),
+    );
+    skyMat.uniforms.cloud.value =
+      [0.42, 0.62, 0.58, 0.9, 1.0, 0.3][weather] ?? 0.42;
+    skyMat.uniforms.storm.value = stormW ? 1 : rainW ? 0.45 : mistW ? 0.18 : 0;
+    skyMat.uniforms.flash.value = flash;
+    skyMat.uniforms.clock.value = t;
+    const sunOff = new T.Vector3(
+      -10 + 16 * Math.cos((hour * PI) / 12),
+      18 + light * 12,
+      -9,
+    );
+    sun.color
+      .set("#7f9fe0")
+      .lerp(new T.Color("#fff3ca"), clamp(light * 1.15 + warm * 0.5));
+    sun.position.copy(look).add(sunOff);
+    sun.target.position.copy(look);
+    sun.intensity = 0.16 + light * 2.5 + warm * 0.4 + flash * 3.2;
+    sun.castShadow = zoom < 30 && !compact;
+    skyMat.uniforms.sunDir.value.copy(sunOff).normalize();
+    hemi.intensity = 0.24 + light * 1.58 + flash * 1.8;
+    hemi.color
+      .set("#263a63")
+      .lerp(new T.Color("#e0f4ff"), light)
+      .lerp(new T.Color("#eef4ff"), clamp(flash));
+    hemi.groundColor.set("#10161b").lerp(new T.Color("#c0bc8b"), light);
+    rim.position.set(5, 4, 6);
+    rim.intensity = 0.1 + light * 0.72 + warm * 0.34 + flash * 0.6;
+    updateForest(t, camera, weather, snapshot.season, compact);
+    updateWater(t, level, 0.1 + 0.9 * light + flash * 0.25);
+    updateRain(t, weather, look, flash);
+    updateLeaves(t, weather, look);
+    animals.reset();
+    fx.reset();
+    shade.reset();
+    fruit.reset();
+    hits.length = 0;
+    const screen = new T.Vector3();
+    for (const data of snapshot.animals) {
+      const a = current.get(data.id)!,
+        r = size(a),
+        y = altitude(a, t, level),
+        distance = screen
+          .set(a.x, y + r * 0.5, a.z)
+          .distanceTo(camera.position);
+      screen.project(camera);
+      if (
+        Math.abs(screen.x) > 1.5 ||
+        Math.abs(screen.y) > 1.5 ||
+        screen.z > 1 ||
+        distance > 110 + zoom
+      )
+        continue;
+      if (zoom > 24)
+        screen
+          .set(a.x, Math.max(y + 1, ground(a.x, a.z) + 13), a.z)
+          .project(camera);
+      const x = (screen.x + 1) * innerWidth * 0.5,
+        sy = (1 - screen.y) * innerHeight * 0.5;
+      hits.push({
+        id: a.id,
+        x,
+        y: sy,
+        r: clamp((innerHeight * r * 0.74) / distance, 12, 154),
+        d: distance,
+      });
+      drawAnimal(animals, a, y, t, r, distance < 17);
+      if (shore(a.x, a.z) > 0)
+        shade.add(
+          "round",
+          "#202817",
+          a.x,
+          ground(a.x, a.z) + 0.017,
+          a.z,
+          r * 0.42,
+          0.054 * r,
+          r * 0.67,
+          0,
+          a.angle,
+        );
+      if (zoom > 24)
+        fx.add(
+          "ball",
+          a.id === focus ? "#ffbd4c" : "#fff2c1",
+          a.x,
+          Math.max(y + 1, ground(a.x, a.z) + 13),
+          a.z,
+          zoom * 0.004,
+          zoom * 0.004,
+          zoom * 0.004,
+        );
+    }
+    for (const pt of snapshot.fruit)
+      if (dist(look, pt) < 28)
+        fruit.add(
+          "round",
+          "#fd7b27",
+          pt.x,
+          ground(pt.x, pt.z) + 0.1,
+          pt.z,
+          0.11,
+          0.11,
+          0.11,
+        );
+    for (let i = 0; i < 176 && zoom < 40; i++) {
+      const x = look.x + ((hash(i, 2) * 32 - (look.x % 32) + 48) % 32) - 16,
+        z = look.z + ((hash(i, 3) * 32 - (look.z % 32) + 48) % 32) - 16;
+      const y =
+        Math.max(level, ground(x, z)) + 1.15 + 0.82 * Math.sin(t * 0.78 + i);
+      if (Math.hypot(camera.position.x - x, camera.position.z - z) < 2.6)
+        continue;
+      if (i % 4 === 0 && daylight > 0.1 && !rainW && !stormW) {
+        const z1 = z + Math.sin(t + i) * 0.72,
+          x1 = x + Math.cos(t + i) * 0.76;
+        if (Math.abs(shore(x, z)) < 3) {
+          fx.add("stem", "#1598ae", x1, y, z1, 0.012, 0.21, 0.012, 1.57);
+          for (const sign of [-1, 1])
+            fx.add(
+              "wing",
+              "#c4e0e0",
+              x1 + sign * 0.065,
+              y,
+              z1,
+              0.112,
+              0.009,
+              0.031,
+              0,
+              0.37 * sign,
+              Math.sin(t * 27) * 0.5,
+            );
+        } else {
+          fx.add(
+            "round",
+            "#f8ba20",
+            x1,
+            Math.max(ground(x, z), level) + 0.38,
+            z1,
+            0.028,
+            0.026,
+            0.052,
+          );
+          fx.add(
+            "rod",
+            "#211814",
+            x1,
+            Math.max(ground(x, z), level) + 0.38,
+            z1,
+            0.027,
+            0.023,
+            0.027,
+            1.57,
+          );
+        }
+      } else if (i % 3 === 0 && daylight > 0.1 && !rainW && !stormW) {
+        for (const j of [-1, 1])
+          fx.add(
+            "wing",
+            i % 2 ? "#ff981a" : "#58d6fa",
+            x + Math.sin(t + i) + 0.052 * j,
+            y,
+            z,
+            0.061,
+            0.013,
+            0.074,
+            0,
+            0,
+            j * Math.sin(t * 16 + i),
+          );
+      } else if (daylight < 0.6 && !rainW && !stormW) {
+        const r = 0.014 + 0.011 * Math.sin(t * 2 + i);
+        fx.add("ball", "#dcff77", x + Math.sin(t + i), y, z, r, r, r);
+      }
+    }
+    if (zoom < 10)
+      for (let i = 0; i < 24; i++) {
+        const x = 1.64 + Math.sin(t * 0.22 + i * 0.4) * 0.09,
+          z = 9 + ((i * 0.12 + t * 0.19) % 3);
+        fx.add(
+          "ball",
+          "#392825",
+          x,
+          ground(x, z) + 0.014,
+          z,
+          0.01,
+          0.013,
+          0.023,
+        );
+      }
+    animals.flush();
+    shade.flush();
+    fx.flush();
+    fruit.flush();
+    renderer.render(scene, camera);
+    canvas.dataset.ready = "true";
+    slow = dt > 0.06 ? slow + 1 : Math.max(0, slow - 1);
+    if (slow > 7 && !compact) {
+      compact = true;
+      quality = 0.85;
+      resize();
+    }
+    if (ms - lastQuality > 2500) {
+      lastQuality = ms;
+      if (dt > 0.026 && quality > 1.01) {
+        quality = Math.max(1, quality - 0.25);
+        resize();
+      }
+    }
+  }
+  requestAnimationFrame(frame);
+  return {
+    update(data: Snapshot) {
+      received = performance.now();
+      previous.clear();
+      for (const a of data.animals) {
+        const last = current.get(a.id);
+        if (last) previous.set(a.id, p(last.x, last.z));
+      }
+      for (const id of current.keys())
+        if (!previous.has(id)) current.delete(id);
+      snapshot = data;
+    },
+    track(id: number, reset = true) {
+      focus = id;
+      follow = true;
+      if (reset) {
+        targetZoom = 3.66;
+        pitch = 0.206;
+        yaw = 0.34;
+        ready = false;
+      }
+    },
+    free() {
+      follow = false;
+    },
+    zoom: adjust,
+    aerial() {
+      targetZoom = 124;
+      pitch = 0.206;
+    },
+    go(pt: Point) {
+      follow = false;
+      center.set(pt.x, ground(pt.x, pt.z) + 0.6, pt.z);
+      pitch = 0.46;
+      targetZoom = 16;
+    },
+  };
+}
+export type Viewer = ReturnType<typeof mount>;

@@ -1,0 +1,258 @@
+{
+  "source": "Pixabay Sound Effects — https://pixabay.com/sound-effects/",
+  "license": "Pixabay Content License — https://pixabay.com/service/license-summary/ (free for commercial and non-commercial use, no attribution required; credited here as a courtesy)",
+  "retrieved": "2026-12-18",
+  "notes": "Mongoose has no dedicated Pixabay clip; it borrows otter.mp3 (pitched up in the client). Fish and Turtle are non-vocal and use bubbles / small water splash respectively.",
+  "clips": {
+    "fox": {
+      "kind": "Fox",
+      "title": "foxBark2",
+      "author": "freesound_community",
+      "page": "https://pixabay.com/sound-effects/film-special-effects-foxbark2-89104/",
+      "url": "https://cdn.pixabay.com/audio/2022/03/15/audio_634ae735b5.mp3",
+      "duration": "PT1S",
+      "bytes": 39360,
+      "license": "Pixabay Content License"
+    },
+    "tiger": {
+      "kind": "Tiger",
+      "title": "Tiger Roar",
+      "author": "wings_of_freedom",
+      "page": "https://pixabay.com/sound-effects/nature-tiger-roar-399277/",
+      "url": "https://cdn.pixabay.com/audio/2025/09/04/audio_93ee9f0614.mp3",
+      "duration": "PT5S",
+      "bytes": 161332,
+      "license": "Pixabay Content License"
+    },
+    "leopard": {
+      "kind": "Leopard",
+      "title": "Leopard Attack",
+      "author": "dffdv",
+      "page": "https://pixabay.com/sound-effects/nature-leopard-attack-193175/",
+      "url": "https://cdn.pixabay.com/audio/2024/02/26/audio_9d877078d5.mp3",
+      "duration": "PT3S",
+      "bytes": 119040,
+      "license": "Pixabay Content License"
+    },
+    "elephant": {
+      "kind": "Elephant",
+      "title": "Elephant Trumpeting",
+      "author": "DRAGON-STUDIO",
+      "page": "https://pixabay.com/sound-effects/nature-elephant-trumpeting-494313/",
+      "url": "https://cdn.pixabay.com/audio/2026/03/02/audio_e771c70338.mp3",
+      "duration": "PT2S",
+      "bytes": 67584,
+      "license": "Pixabay Content License"
+    },
+    "deer": {
+      "kind": "Deer",
+      "title": "Deer Snort",
+      "author": "DRAGON-STUDIO",
+      "page": "https://pixabay.com/sound-effects/deer-snort-472365/",
+      "url": "https://cdn.pixabay.com/audio/2026/01/24/audio_f574fc256c.mp3",
+      "duration": "PT2S",
+      "bytes": 65280,
+      "license": "Pixabay Content License"
+    },
+    "buffalo": {
+      "kind": "Buffalo",
+      "title": "Buffalo call",
+      "author": "u_ckpn52p1rm",
+      "page": "https://pixabay.com/sound-effects/nature-buffalo-call-379276/",
+      "url": "https://cdn.pixabay.com/audio/2025/07/23/audio_9bbd0afb91.mp3",
+      "duration": "PT6S",
+      "bytes": 129600,
+      "license": "Pixabay Content License"
+    },
+    "boar": {
+      "kind": "Boar",
+      "title": "Pig grunting playing in mud sound effect.",
+      "author": "Mollyroselee",
+      "page": "https://pixabay.com/sound-effects/nature-pig-grunting-playing-in-mud-sound-effect-440220/",
+      "url": "https://cdn.pixabay.com/audio/2025/11/20/audio_35b8d9e568.mp3",
+      "duration": "PT9S",
+      "bytes": 288768,
+      "license": "Pixabay Content License"
+    },
+    "squirrel": {
+      "kind": "Squirrel",
+      "title": "Red Squirrel",
+      "author": "freesound_community",
+      "page": "https://pixabay.com/sound-effects/nature-red-squirrel-40740/",
+      "url": "https://cdn.pixabay.com/audio/2022/03/10/audio_7757fa8afe.mp3",
+      "duration": "PT4S",
+      "bytes": 129567,
+      "license": "Pixabay Content License"
+    },
+    "hare": {
+      "kind": "Hare",
+      "title": "Rabbit sounds",
+      "author": "u_51wf53qyw2",
+      "page": "https://pixabay.com/sound-effects/nature-rabbit-sounds-358172/",
+      "url": "https://cdn.pixabay.com/audio/2025/06/11/audio_bc80b3f483.mp3",
+      "duration": "PT4S",
+      "bytes": 148793,
+      "license": "Pixabay Content License"
+    },
+    "porcupine": {
+      "kind": "Porcupine",
+      "title": "Hedgehog smell and run",
+      "author": "freesound_community",
+      "page": "https://pixabay.com/sound-effects/film-special-effects-hedgehog-smell-and-run-36189/",
+      "url": "https://cdn.pixabay.com/audio/2022/03/10/audio_b92dba881e.mp3",
+      "duration": "PT6S",
+      "bytes": 120960,
+      "license": "Pixabay Content License"
+    },
+    "civet": {
+      "kind": "Civet",
+      "title": "Possum",
+      "author": "freesound_community",
+      "page": "https://pixabay.com/sound-effects/film-special-effects-possum-104199/",
+      "url": "https://cdn.pixabay.com/audio/2022/03/24/audio_de8f3f747d.mp3",
+      "duration": "PT8S",
+      "bytes": 176160,
+      "license": "Pixabay Content License"
+    },
+    "macaque": {
+      "kind": "Macaque",
+      "title": "monkey",
+      "author": "u_zpj3vbdres",
+      "page": "https://pixabay.com/sound-effects/nature-monkey-128368/",
+      "url": "https://cdn.pixabay.com/audio/2022/12/06/audio_8b07d5599d.mp3",
+      "duration": "PT2S",
+      "bytes": 87771,
+      "license": "Pixabay Content License"
+    },
+    "langur": {
+      "kind": "Langur",
+      "title": "MONKEY",
+      "author": "Stu9",
+      "page": "https://pixabay.com/sound-effects/nature-monkey-352770/",
+      "url": "https://cdn.pixabay.com/audio/2025/06/02/audio_003ff95dff.mp3",
+      "duration": "PT5S",
+      "bytes": 111804,
+      "license": "Pixabay Content License"
+    },
+    "snake": {
+      "kind": "Snake",
+      "title": "Snake Hiss",
+      "author": "freesound_community",
+      "page": "https://pixabay.com/sound-effects/film-special-effects-snake-hiss-95241/",
+      "url": "https://cdn.pixabay.com/audio/2022/03/18/audio_8a49e4cc49.mp3",
+      "duration": "PT3S",
+      "bytes": 72960,
+      "license": "Pixabay Content License"
+    },
+    "crocodile": {
+      "kind": "Crocodile",
+      "title": "Crocodile Hissing",
+      "author": "DRAGON-STUDIO",
+      "page": "https://pixabay.com/sound-effects/nature-crocodile-hissing-372480/",
+      "url": "https://cdn.pixabay.com/audio/2025/07/09/audio_b519d90fba.mp3",
+      "duration": "PT2S",
+      "bytes": 67709,
+      "license": "Pixabay Content License"
+    },
+    "otter": {
+      "kind": "Otter",
+      "title": "otters",
+      "author": "freesound_community",
+      "page": "https://pixabay.com/sound-effects/nature-otters-36066/",
+      "url": "https://cdn.pixabay.com/audio/2022/03/10/audio_225560bedb.mp3",
+      "duration": "PT5S",
+      "bytes": 179712,
+      "license": "Pixabay Content License"
+    },
+    "turtle": {
+      "kind": "Turtle",
+      "title": "water splash- small",
+      "author": "freesound_community",
+      "page": "https://pixabay.com/sound-effects/film-special-effects-water-splash-small-79923/",
+      "url": "https://cdn.pixabay.com/audio/2022/03/15/audio_ae822961ea.mp3",
+      "duration": "PT1S",
+      "bytes": 34080,
+      "license": "Pixabay Content License"
+    },
+    "frog": {
+      "kind": "Frog",
+      "title": "Frog Sound",
+      "author": "u_dtw7a5lpx2",
+      "page": "https://pixabay.com/sound-effects/nature-frog-sound-568831/",
+      "url": "https://cdn.pixabay.com/audio/2026/07/17/audio_4e1ec5ff92.mp3",
+      "duration": "PT6S",
+      "bytes": 196440,
+      "license": "Pixabay Content License"
+    },
+    "fish": {
+      "kind": "Fish",
+      "title": "loop air bubbles",
+      "author": "soundshmyak",
+      "page": "https://pixabay.com/sound-effects/film-special-effects-loop-air-bubbles-159283/",
+      "url": "https://cdn.pixabay.com/audio/2023/07/23/audio_0fbf64216a.mp3",
+      "duration": "PT6S",
+      "bytes": 220416,
+      "license": "Pixabay Content License"
+    },
+    "peafowl": {
+      "kind": "Peafowl",
+      "title": "peacock call sound effect",
+      "author": "TanwerAman",
+      "page": "https://pixabay.com/sound-effects/nature-peacock-call-sound-effect-238053/",
+      "url": "https://cdn.pixabay.com/audio/2024/09/04/audio_7f0589bcbf.mp3",
+      "duration": "PT2S",
+      "bytes": 76800,
+      "license": "Pixabay Content License"
+    },
+    "hornbill": {
+      "kind": "Hornbill",
+      "title": "Bird Call",
+      "author": "freesound_community",
+      "page": "https://pixabay.com/sound-effects/nature-bird-call-38512/",
+      "url": "https://cdn.pixabay.com/audio/2022/03/10/audio_c46c6a297f.mp3",
+      "duration": "PT1S",
+      "bytes": 60186,
+      "license": "Pixabay Content License"
+    },
+    "kingfisher": {
+      "kind": "Kingfisher",
+      "title": "Bird Chirp",
+      "author": "loswin23",
+      "page": "https://pixabay.com/sound-effects/nature-bird-chirp-485390/",
+      "url": "https://cdn.pixabay.com/audio/2026/02/15/audio_de442d5552.mp3",
+      "duration": "PT2S",
+      "bytes": 66048,
+      "license": "Pixabay Content License"
+    },
+    "owl": {
+      "kind": "Owl",
+      "title": "Owl Hoot",
+      "author": "Universfield",
+      "page": "https://pixabay.com/sound-effects/nature-owl-hoot-144750/",
+      "url": "https://cdn.pixabay.com/audio/2023/04/02/audio_94dd8f7912.mp3",
+      "duration": "PT3S",
+      "bytes": 119536,
+      "license": "Pixabay Content License"
+    },
+    "eagle": {
+      "kind": "Eagle",
+      "title": "Eagle",
+      "author": "KoiRoylers",
+      "page": "https://pixabay.com/sound-effects/nature-eagle-355831/",
+      "url": "https://cdn.pixabay.com/audio/2025/06/06/audio_ce14fc1f45.mp3",
+      "duration": "PT2S",
+      "bytes": 67709,
+      "license": "Pixabay Content License"
+    },
+    "egret": {
+      "kind": "Egret",
+      "title": "Crane bird call",
+      "author": "rzalmanialmani",
+      "page": "https://pixabay.com/sound-effects/nature-crane-bird-call-370205/",
+      "url": "https://cdn.pixabay.com/audio/2025/07/05/audio_f09ca83a43.mp3",
+      "duration": "PT13S",
+      "bytes": 440529,
+      "license": "Pixabay Content License"
+    }
+  }
+}

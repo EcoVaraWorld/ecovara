@@ -1,0 +1,13 @@
+node_modules
+dist
+data
+backups
+.env
+test-results
+*.log
+*.tgz
+.git
+.github
+deploy/LIVE.md
+FENN.md
+Pictures logos

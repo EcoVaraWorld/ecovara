@@ -1,0 +1,994 @@
+// language: TypeScript, file: server.ts
+// *One process, one world, one SQLite file. The viewer, the almanac pages, the gifts door
+//  and the admin page all read the same world; only a gift and an admin request write.*
+import { createServer } from "node:http";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { copyFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { timingSafeEqual } from "node:crypto";
+import { Store } from "./storage";
+import { Voice } from "./mind";
+import { tick, snapshot, type World } from "./world/sim";
+import { day } from "./world/species";
+import { part, moon, tide, sleepTime } from "./world/cycle";
+import { places, placeIds, offTrack, landmarkKeys } from "./world/places";
+import {
+  GIFT,
+  POST,
+  EVENT,
+  giftName,
+  checkNote,
+  checkPost,
+  checkReply,
+  checkLetter,
+  readVerdict,
+  giftNews,
+  type Gift,
+} from "./world/gifts";
+import {
+  COOKIE,
+  newVisitorId,
+  unseal,
+  cookieHeader,
+  parseCookies,
+  networkOf,
+  utcDay,
+  markFor,
+  jpegSize,
+  stripJpeg,
+  clientIp,
+} from "./visitors";
+
+if (existsSync(".env")) process.loadEnvFile();
+const port = Number(process.env.PORT || 8787),
+  host = process.env.HOST || "127.0.0.1",
+  prod = process.argv.includes("--prod");
+const vite = prod
+  ? null
+  : await (
+      await import("vite")
+    ).createServer({
+      server: { middlewareMode: true, hmr: false },
+      appType: "spa",
+    });
+mkdirSync("data", { recursive: true });
+const file = process.env.JUNGLE_DB || "data/ecovara.db";
+// the world was saved as data/aranya.db before the rename — adopt it once so no history is lost
+if (!process.env.JUNGLE_DB && !existsSync(file) && existsSync("data/aranya.db"))
+  copyFileSync("data/aranya.db", file);
+const store = new Store(file);
+const now = new Date(Date.now() + 19800000);
+const origin = Math.floor(
+  (now.getTime() - Date.UTC(now.getUTCFullYear(), 0, 1)) / 1000,
+);
+const w = store.load(process.env.JUNGLE_SEED || "ecovara", origin);
+const secret = store.secret();
+const adminSecret = process.env.ADMIN_SECRET || "";
+const giftsOpen = !!process.env.OPENAI_API_KEY && (!!process.env.TURNSTILE_SECRET || !prod);
+const clients = new Set<ServerResponse>();
+const voice = new Voice((e, s) => store.replace(w, e, s));
+const frame = () =>
+  JSON.stringify({ ...snapshot(w), voice: voice.label, gifts: store.waitingCount() });
+// ---- the watch: one line to a webhook when the loop fails or stalls ----
+let watchAt = 0,
+  trouble = "";
+async function watchSay(line: string) {
+  trouble = line;
+  const hook = process.env.ALERT_WEBHOOK_URL;
+  if (!hook) return;
+  const nowMs = Date.now();
+  if (nowMs - watchAt < 10 * 60 * 1000) return;
+  watchAt = nowMs;
+  try {
+    const r = await fetch(hook, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: "ECOVARA · " + line }),
+    });
+    if (!r.ok) watchAt = 0;
+  } catch {
+    watchAt = 0;
+  }
+}
+
+// ---- what a browser is told to do with every answer ----
+const worldHeaders = {
+  "X-Content-Type-Options": "nosniff",
+  "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
+  "X-Frame-Options": "DENY",
+  "Referrer-Policy": "no-referrer",
+};
+const pageHeaders = {
+  "X-Content-Type-Options": "nosniff",
+  // static.cloudflareinsights.com / cloudflareinsights.com: the edge proxy injects the
+  // Web Analytics beacon into HTML; without these two sources every page logs a CSP error
+  "Content-Security-Policy":
+    "default-src 'self'; script-src 'self' 'unsafe-inline' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://cloudflareinsights.com; frame-ancestors 'self'; form-action 'self'; base-uri 'none'",
+  "X-Frame-Options": "SAMEORIGIN",
+  "Referrer-Policy": "no-referrer",
+  "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+};
+
+function send(res: ServerResponse, status: number, type: string, body: string | Buffer, headers: Record<string, string> = {}) {
+  res.writeHead(status, { "Content-Type": type, ...headers });
+  res.end(body);
+}
+function json(res: ServerResponse, status: number, data: unknown, cache = "no-store") {
+  send(res, status, "application/json; charset=utf-8", JSON.stringify(data), {
+    ...worldHeaders,
+    "Cache-Control": cache,
+  });
+}
+function page(res: ServerResponse, status: number, html: string) {
+  send(res, status, "text/html; charset=utf-8", html, {
+    ...pageHeaders,
+    "Cache-Control": "no-cache",
+  });
+}
+function fail(res: ServerResponse) {
+  res.writeHead(404, { ...worldHeaders, "Cache-Control": "no-store" });
+  res.end();
+}
+
+// ---- per-address counts: 600 reads and 30 writes a minute ----
+const hits = new Map<string, { read: number[]; write: number[] }>();
+function limited(ip: string, write: boolean) {
+  const nowMs = Date.now();
+  const entry = hits.get(ip) ?? { read: [], write: [] };
+  const arr = write ? entry.write : entry.read;
+  while (arr.length && nowMs - arr[0] > 60000) arr.shift();
+  arr.push(nowMs);
+  hits.set(ip, entry);
+  if (hits.size > 20000)
+    for (const [k, v] of hits)
+      if (!v.read.length && !v.write.length) hits.delete(k);
+  return arr.length > (write ? 30 : 600);
+}
+
+async function body(req: IncomingMessage, limit = 2 * 1024 * 1024): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += (chunk as Buffer).length;
+    if (size > limit) throw Error("too large");
+    chunks.push(chunk as Buffer);
+  }
+  return Buffer.concat(chunks);
+}
+
+type Part = { filename: string; type: string; data: Buffer };
+/** The small multipart reader the gifts door needs: fields and one picture. */
+function multipart(buf: Buffer, boundary: string) {
+  const out = new Map<string, Part>();
+  const mark = Buffer.from("--" + boundary);
+  let at = buf.indexOf(mark);
+  while (at >= 0) {
+    at += mark.length;
+    if (buf[at] === 0x2d && buf[at + 1] === 0x2d) break;
+    if (buf[at] === 0x0d && buf[at + 1] === 0x0a) at += 2;
+    const headEnd = buf.indexOf("\r\n\r\n", at);
+    if (headEnd < 0) break;
+    const head = buf.subarray(at, headEnd).toString("utf8");
+    const next = buf.indexOf(mark, headEnd + 4);
+    if (next < 0) break;
+    let data = buf.subarray(headEnd + 4, next);
+    if (data.length >= 2 && data[data.length - 2] === 0x0d && data[data.length - 1] === 0x0a)
+      data = data.subarray(0, data.length - 2);
+    const name = /name="([^"]*)"/i.exec(head)?.[1] ?? "";
+    const filename = /filename="([^"]*)"/i.exec(head)?.[1] ?? "";
+    const type = /content-type:\s*([^\r\n]+)/i.exec(head)?.[1]?.trim() ?? "";
+    if (name) out.set(name, { filename, type, data: Buffer.from(data) });
+    at = next;
+  }
+  return out;
+}
+
+function adminOk(req: IncomingMessage): "ok" | "none" | "bad" {
+  if (adminSecret.length < 16) return "none";
+  const header = String(req.headers.authorization || "");
+  const token = header.startsWith("Bearer ") ? header.slice(7) : "";
+  const a = Buffer.from(token),
+    b = Buffer.from(adminSecret);
+  if (a.length !== b.length) return "bad";
+  return timingSafeEqual(a, b) ? "ok" : "bad";
+}
+function adminGate(req: IncomingMessage, res: ServerResponse): boolean {
+  const state = adminOk(req);
+  if (state === "none") {
+    res.writeHead(404, { ...worldHeaders, "Cache-Control": "no-store" });
+    res.end();
+    return false;
+  }
+  if (state === "bad") {
+    json(res, 401, { ok: false, why: "secret" });
+    return false;
+  }
+  return true;
+}
+
+function sameOrigin(req: IncomingMessage) {
+  const ref = String(req.headers.origin || req.headers.referer || "");
+  if (!ref) return false;
+  try {
+    return new URL(ref).host === String(req.headers.host || "");
+  } catch {
+    return false;
+  }
+}
+
+async function person(req: IncomingMessage, token: string, ip: string) {
+  const key = process.env.TURNSTILE_SECRET;
+  if (!key) return !prod;
+  if (!token) return false;
+  try {
+    const r = await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify", {
+      method: "POST",
+      body: new URLSearchParams({ secret: key, response: token, remoteip: ip }),
+    });
+    const data = (await r.json()) as { success?: boolean };
+    return !!data.success;
+  } catch {
+    return false;
+  }
+}
+
+/** OpenAI's moderation endpoint. null means the check could not be made. */
+async function moderated(text: string, who: string): Promise<boolean | null> {
+  const key = process.env.OPENAI_API_KEY;
+  if (!key) return null;
+  try {
+    const r = await fetch("https://api.openai.com/v1/moderations", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + key },
+      body: JSON.stringify({ model: "omni-moderation-latest", input: text + "\n" + who }),
+    });
+    if (!r.ok) return null;
+    const data = (await r.json()) as { results?: { flagged?: boolean }[] };
+    const result = data.results?.[0];
+    return result ? !result.flagged : null;
+  } catch {
+    return null;
+  }
+}
+
+const startDay = Math.floor(w.origin / day);
+const islandDay = (at = w.time) =>
+  Math.floor((w.origin + at) / day) - startDay + 1;
+/** How many things this visitor may still leave today, by cookie and by address. */
+function roomLeft(visitor: string | null, ip: string, nowMs: number) {
+  const today = utcDay(nowMs),
+    mark = markFor(secret, ip, today),
+    c = store.giftCounts(visitor ?? "", mark, today, nowMs - 24 * 3600 * 1000);
+  const allowed =
+    c.visitorGifts < GIFT.visitorGifts &&
+    c.visitorTries < GIFT.visitorTries &&
+    (!mark || (c.addressGifts < GIFT.addressGifts && c.addressTries < GIFT.addressTries));
+  return allowed ? GIFT.visitorGifts - c.visitorGifts : 0;
+}
+const clockText = () => {
+  const s = (((w.origin + w.time) % day) + day) % day;
+  return (
+    String(Math.floor(s / 3600)).padStart(2, "0") +
+    ":" +
+    String(Math.floor((s % 3600) / 60)).padStart(2, "0") +
+    ":" +
+    String(s % 60).padStart(2, "0")
+  );
+};
+const fox = () => w.animals.find((a) => a.id === w.fox);
+const foxName = () => fox()?.name || "the fox";
+const pausedSince = () => Number(store.meta("paused_since") || 0);
+
+function adminStatus() {
+  const f = fox();
+  const snap = snapshot(w);
+  const kept = store.keptGifts(48);
+  return {
+    now: Date.now(),
+    island: {
+      at: w.time,
+      day: islandDay(),
+      clockScale: 1,
+      clock: clockText(),
+      part: snap.part,
+      weather: w.weather,
+      doing: f?.doing || f?.act || "",
+      paused: pausedSince() > 0,
+    },
+    paused: { since: pausedSince() },
+    loop: {
+      tickedAt: lastTickMs,
+      turns: voice.turns,
+      nextBeatAt: lastTickMs + 1000,
+      failures: voice.failures,
+      cachedShare: 0,
+      standIn: voice.label === "Local",
+      lastTurn: voice.lastTurn,
+    },
+    money: {
+      budget: 0,
+      spentToday: 0,
+      spent: false,
+      dayEndsAt: Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), new Date().getUTCDate() + 1),
+      days: [],
+      ever: 0,
+    },
+    models: {
+      mind: process.env.MIND_MODEL || voice.label,
+      sleep: "none",
+      reader: "none",
+      judge: process.env.JUDGE_MODEL || "none",
+      maker: "none",
+    },
+    watch: { tells: !!process.env.ALERT_WEBHOOK_URL, trouble },
+    gifts: { open: giftsOpen, waiting: store.waitingCount(), kept: kept.length, total: store.totalGifts() },
+    x: { handle: "", account: null, posts: 0, replies: 0, waiting: 0, read: 0, trouble: null },
+    mail: { office: "", domain: "", listed: false, creatures: [], written: 0, waiting: 0, unanswered: 0, read: 0, trouble: null },
+  };
+}
+
+let lastTickMs = Date.now();
+const server = createServer(async (req, res) => {
+  const url = new URL(req.url || "/", "http://localhost"),
+    path = url.pathname;
+  const ip = networkOf(clientIp(req.headers, req.socket.remoteAddress));
+  const write =
+    req.method !== "GET" &&
+    (path === "/api/gifts" || path === "/api/x/callback" || path.startsWith("/api/admin"));
+  if (path.startsWith("/api/") && limited(ip, write)) {
+    res.writeHead(429, {
+      ...worldHeaders,
+      "Retry-After": "60",
+      "Content-Type": "text/plain; charset=utf-8",
+      "Cache-Control": "no-store",
+    });
+    return res.end("Too many requests\n");
+  }
+
+  // ---- pages that are the island's own ----
+  if (!path.startsWith("/api/")) {
+    if (path === "/robots.txt")
+      return send(
+        res,
+        200,
+        "text/plain; charset=utf-8",
+        "User-agent: *\nAllow: /\nDisallow: /admin\nDisallow: /api/admin\n\nSitemap: https://ecovara.world/sitemap.xml\n",
+        { "Cache-Control": "public, max-age=3600" },
+      );
+    if (path === "/sitemap.xml")
+      return send(
+        res,
+        200,
+        "application/xml; charset=utf-8",
+        `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">` +
+          ["/", "/docs", "/almanac", "/gifts"]
+            .map((p) => `<url><loc>https://ecovara.world${p}</loc></url>`)
+            .join("") +
+          "</urlset>\n",
+        { "Cache-Control": "public, max-age=3600" },
+      );
+    if (path === "/favicon.ico") return send(res, 204, "image/x-icon", "");
+    if (path === "/.well-known/post-office.json") return fail(res);
+    if (path === "/docs") return page(res, 200, docsPage());
+    if (path === "/almanac") return page(res, 200, almanacPage());
+    if (path === "/gifts") return page(res, 200, giftsPage());
+    if (path === "/admin") return adminSecret.length >= 16 ? page(res, 200, adminPage()) : fail(res);
+    if (vite) return vite.middlewares(req, res, () => fail(res));
+    if (path !== "/" && !/^\/(assets|sounds)\/[\w.-]+$/.test(path)) return fail(res);
+    const staticFile = path === "/" ? "dist/index.html" : "dist" + path;
+    if (!existsSync(staticFile)) return fail(res);
+    const mime: Record<string, string> = {
+      js: "text/javascript",
+      css: "text/css",
+      html: "text/html",
+      woff2: "font/woff2",
+      woff: "font/woff",
+      mp3: "audio/mpeg",
+      json: "application/json",
+      png: "image/png",
+      jpg: "image/jpeg",
+      svg: "image/svg+xml",
+    };
+    return send(
+      res,
+      200,
+      mime[staticFile.split(".").pop()!] || "application/octet-stream",
+      readFileSync(staticFile),
+      {
+        ...pageHeaders,
+        "Cache-Control":
+          staticFile.endsWith("index.html") ? "no-cache" : "public, max-age=3600",
+      },
+    );
+  }
+
+  // ---- the gifts door ----
+  if (path === "/api/gifts" && req.method === "POST") {
+    const cookies = parseCookies(req.headers.cookie);
+    let visitor = unseal(secret, cookies[COOKIE]);
+    if (!visitor) {
+      visitor = newVisitorId();
+      res.setHeader("Set-Cookie", cookieHeader(secret, visitor, prod));
+    }
+    const nowMs = Date.now();
+    const today = utcDay(nowMs);
+    const mark = markFor(secret, ip, today);
+    store.wipeMarks(today);
+    const since = nowMs - 24 * 3600 * 1000;
+    const counts = store.giftCounts(visitor, mark, today, since);
+    store.attempt(visitor, mark, today, nowMs);
+    const why = (status: number, reason: string) => json(res, status, { ok: false, why: reason });
+
+    if (!giftsOpen) return why(503, "closed");
+    if (!sameOrigin(req)) return why(403, "person");
+    if (store.waitingCount() >= GIFT.waiting) return why(429, "full");
+    if (
+      counts.visitorGifts >= GIFT.visitorGifts ||
+      counts.visitorTries >= GIFT.visitorTries ||
+      (mark && (counts.addressGifts >= GIFT.addressGifts || counts.addressTries >= GIFT.addressTries))
+    )
+      return why(429, "limit");
+
+    let kind = "note",
+      name = "",
+      note = "",
+      picture: Buffer | null = null,
+      token = "";
+    const type = String(req.headers["content-type"] || "");
+    try {
+      const raw = await body(req);
+      if (type.startsWith("multipart/form-data")) {
+        const boundary = /boundary=(?:"([^"]+)"|([^;]+))/i.exec(type);
+        if (!boundary) return why(400, "empty");
+        const parts = multipart(raw, boundary[1] || boundary[2]);
+        kind = parts.get("kind")?.data.toString("utf8") || "note";
+        name = parts.get("name")?.data.toString("utf8") || "";
+        note = parts.get("note")?.data.toString("utf8") || "";
+        token = parts.get("cf-turnstile-response")?.data.toString("utf8") || "";
+        const file = parts.get("picture");
+        if (file && file.data.length) {
+          if (file.data.length > GIFT.pictureBytes) return why(400, "picture");
+          const size = jpegSize(file.data);
+          if (!size || size.width > GIFT.pictureSide || size.height > GIFT.pictureSide)
+            return why(400, "picture");
+          picture = stripJpeg(file.data);
+        }
+      } else {
+        const data = JSON.parse(raw.toString("utf8") || "{}") as Record<string, unknown>;
+        kind = String(data.kind || "note");
+        name = String(data.name || "");
+        note = String(data.note || "");
+        token = String(data["cf-turnstile-response"] || "");
+      }
+    } catch {
+      return why(400, "empty");
+    }
+
+    if (!(await person(req, token, ip))) return why(403, "person");
+    if (kind !== "note" && kind !== "picture") return why(400, "empty");
+    if (kind === "picture" && !picture) return why(400, "picture");
+
+    const checked = checkNote(note, name);
+    if (kind === "note" && !checked.ok) return why(400, checked.why === "empty" ? "empty" : "empty");
+    const from = giftName(name);
+    const shown = kind === "note" ? (checked.ok ? checked.text : "") : "";
+
+    const verdict = await moderated(
+      kind === "picture" ? "a picture, described only by its sender as a picture" : shown,
+      from,
+    );
+    if (verdict !== true) return why(422, "unfit");
+
+    const gift: Gift = {
+      id: crypto.randomUUID(),
+      kind: kind as Gift["kind"],
+      from,
+      note: shown,
+      caption: "",
+      place: "office",
+      leftAt: nowMs,
+      state: "waiting",
+      shown: true,
+      pictured: kind === "picture",
+      mark,
+      markDay: today,
+      visitor,
+      day: islandDay(),
+      tries: 0,
+    };
+    store.addGift(gift, picture);
+    return json(res, 200, {
+      ok: true,
+      gift: { id: gift.id, kind: gift.kind, place: gift.place, leftAt: gift.leftAt, fate: null },
+    });
+  }
+
+  // ---- admin ----
+  if (path.startsWith("/api/admin")) {
+    if (!adminGate(req, res)) return;
+    if (path === "/api/admin" && req.method === "GET")
+      return json(res, 200, adminStatus());
+    if (path === "/api/admin/gifts" && req.method === "GET") {
+      const limit = Math.min(100, Math.max(1, Number(url.searchParams.get("limit") || 20)));
+      return json(res, 200, {
+        gifts: store.listGifts(limit).map((g) => ({
+          id: g.id,
+          kind: g.kind,
+          from: g.state === "refused" || g.state === "removed" ? "" : g.from,
+          note: g.state === "refused" || g.state === "removed" ? "" : g.note,
+          caption: g.state === "refused" || g.state === "removed" ? "" : g.caption,
+          place: g.place,
+          leftAt: g.leftAt,
+          state: g.state,
+          shown: g.shown,
+          pictured: g.pictured,
+        })),
+        total: store.totalGifts(),
+      });
+    }
+    if (path === "/api/admin/pause" && req.method === "POST") {
+      if (!pausedSince()) store.setMeta("paused_since", String(Date.now()));
+      return json(res, 200, adminStatus());
+    }
+    if (path === "/api/admin/resume" && req.method === "POST") {
+      store.setMeta("paused_since", "");
+      return json(res, 200, adminStatus());
+    }
+    if (path === "/api/admin/event" && req.method === "POST") {
+      let text = "";
+      try {
+        const data = JSON.parse((await body(req)).toString("utf8") || "{}") as { text?: string };
+        text = String(data.text || "");
+      } catch {
+        return json(res, 422, { ok: false, why: "empty" });
+      }
+      const clean = text.replace(/\s+/g, " ").trim();
+      if (!clean || [...clean].length > EVENT.chars)
+        return json(res, 422, { ok: false, why: "length" });
+      if ((await moderated(clean, "the island's keeper")) !== true)
+        return json(res, 422, { ok: false, why: "unfit" });
+      w.events.push({ id: w.fox, text: clean, at: w.time, type: "event", key: String(++w.serial) });
+      return json(res, 200, { ok: true, text: clean });
+    }
+    if (path === "/api/admin/gifts/remove" && req.method === "POST") {
+      let id = "";
+      try {
+        id = String((JSON.parse((await body(req)).toString("utf8") || "{}") as { id?: string }).id || "");
+      } catch {
+        /* an empty id is answered below */
+      }
+      const gift = id ? store.gift(id) : null;
+      if (!gift) return json(res, 404, { ok: false, why: "none" });
+      if (gift.state === "refused" || gift.state === "removed")
+        return json(res, 409, { ok: false, why: "nothing" });
+      const gone = store.removeGift(id);
+      return json(res, 200, { ok: true, gift: gone, lines: 0 });
+    }
+    if (path === "/api/admin/alert" && req.method === "POST") {
+      const hook = process.env.ALERT_WEBHOOK_URL;
+      if (!hook) return json(res, 409, { ok: false, why: "nowhere" });
+      try {
+        const r = await fetch(hook, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            text:
+              "ECOVARA test alert · " + clockText() + " island time. The watch can reach this address.",
+          }),
+        });
+        return json(res, r.ok ? 200 : 502, r.ok ? { ok: true } : { ok: false, why: "refused" });
+      } catch {
+        return json(res, 502, { ok: false, why: "refused" });
+      }
+    }
+    return json(res, 404, { ok: false, why: "none" });
+  }
+  if (path === "/api/x/callback") return json(res, 404, { ok: false, why: "no account" });
+
+  if (req.method !== "GET") {
+    res.writeHead(405, { ...worldHeaders, "Cache-Control": "no-store" });
+    res.end();
+    return;
+  }
+
+  // ---- reading ----
+  if (path === "/api/events") {
+    res.writeHead(200, {
+      ...worldHeaders,
+      "Content-Type": "text/event-stream",
+      "Cache-Control": "no-cache",
+      Connection: "keep-alive",
+    });
+    clients.add(res);
+    res.write("data: " + frame() + "\n\n");
+    res.on("close", () => clients.delete(res));
+    return;
+  }
+  const publicCache = "public, max-age=5";
+  if (path === "/api/health")
+    return json(res, 200, { ok: true, time: w.time, paused: pausedSince() > 0 });
+  if (path === "/api/state") return json(res, 200, JSON.parse(frame()), publicCache);
+  if (path === "/api/status") {
+    const f = fox();
+    return json(
+      res,
+      200,
+      {
+        now: w.time,
+        clock: clockText(),
+        island: { day: islandDay(), part: part(w.origin + w.time), weather: w.weather },
+        doing: f?.doing || f?.act || "",
+        sleepLeft: snapshot(w).sleepLeft,
+        paused: pausedSince() > 0,
+        gifts: { waiting: store.waitingCount(), open: giftsOpen },
+      },
+      publicCache,
+    );
+  }
+  if (path === "/api/almanac") {
+    const t = tide(w.origin + w.time, w.seed);
+    return json(
+      res,
+      200,
+      {
+        clock: clockText(),
+        day: islandDay(),
+        part: part(w.origin + w.time),
+        moon: moon(w.origin + w.time),
+        tide: t,
+        weather: w.weather,
+        sleepLeft: snapshot(w).sleepLeft,
+        places: placeIds.map((id) => ({
+          id,
+          name: places[id].name,
+          does: places[id].does,
+          doing: places[id].doing,
+          done: places[id].done,
+          takes: places[id].takes,
+          rest: places[id].rest,
+          shelter: !!places[id].shelter,
+          neighbours: places[id].neighbours,
+          look: places[id].look,
+        })),
+        landmarks: landmarkKeys.map((k) => ({
+          key: k,
+          name: offTrack[k].name,
+          base: offTrack[k].base,
+          walk: offTrack[k].walk,
+          tidal: !!offTrack[k].tidal,
+          here: k === "pools" ? t.pools : true,
+        })),
+      },
+      publicCache,
+    );
+  }
+  if (path === "/api/archive")
+    return json(
+      res,
+      200,
+      w.animals
+        .filter((a) => a.dead !== undefined)
+        .map(({ id, kind, name, dead, born, cause }) => ({ id, kind, name, dead, born, cause }))
+        .reverse(),
+      publicCache,
+    );
+  if (path === "/api/diary") {
+    const asked = Number(url.searchParams.get("day") || islandDay());
+    const today = islandDay();
+    const from = (startDay + asked - 1) * day - w.origin;
+    const to = (startDay + asked) * day - w.origin;
+    const kept = store.diaryBetween(Math.max(from, 0), Math.max(to, 0));
+    const live = w.events.filter((e) => e.at >= from && e.at < to);
+    const seen = new Set(kept.map((e) => e.key));
+    const entries = [...live.filter((e) => !seen.has(e.key)), ...kept]
+      .sort((a, b) => a.at - b.at || +a.key - +b.key)
+      .slice(0, 500)
+      .map((e) => ({
+        at: e.at,
+        kind: e.type === "event" ? "event" : e.type,
+        text: e.text,
+        place: null,
+        mood: null,
+        link: null,
+        errand: null,
+      }));
+    return json(res, 200, { day: asked, today, entries }, asked === today ? publicCache : "public, max-age=3600");
+  }
+  if (path === "/api/memories") {
+    const f = fox();
+    return json(
+      res,
+      200,
+      {
+        today: islandDay(),
+        slots: { short: 5, long: 0 },
+        memories: (f?.memory ?? []).map((text, i) => ({ text, firmness: 1 - i * 0.1 })),
+      },
+      publicCache,
+    );
+  }
+  if (path === "/api/brain")
+    return json(
+      res,
+      200,
+      {
+        persona: "Every entity lives independently.",
+        curious: [],
+        traits: [],
+        skills: [],
+        wonders: [],
+        views: [],
+      },
+      publicCache,
+    );
+  if (path === "/api/gifts") {
+    const mine = parseCookies(req.headers.cookie)[COOKIE];
+    const visitor = unseal(secret, mine);
+    return json(
+      res,
+      200,
+      {
+        open: giftsOpen,
+        siteKey: process.env.TURNSTILE_SITE_KEY || "",
+        waiting: store.waitingCount(),
+        left: roomLeft(visitor, ip, Date.now()),
+        kept: store.keptGifts(48).map((g) => ({
+          id: g.id,
+          from: g.from,
+          kind: g.kind,
+          note: g.note,
+          caption: g.caption,
+          place: g.place,
+          day: g.day,
+          at: g.leftAt,
+        })),
+      },
+      publicCache,
+    );
+  }
+  if (path === "/api/gifts/mine") {
+    const visitor = unseal(secret, parseCookies(req.headers.cookie)[COOKIE]);
+    const nowMs = Date.now();
+    const since = nowMs - 24 * 3600 * 1000;
+    const mine = visitor
+      ? store
+          .listGifts(100)
+          .filter((g) => g.visitor === visitor && g.leftAt > since)
+      : [];
+    return json(res, 200, {
+      left: roomLeft(visitor, ip, nowMs),
+      gifts: mine.map((g) => ({
+        id: g.id,
+        kind: g.kind,
+        place: g.place,
+        leftAt: g.leftAt,
+        fate: g.state === "waiting" || g.state === "judging" ? null : g.state,
+      })),
+    });
+  }
+  if (path === "/api/gallery") return json(res, 200, { things: [], total: 0 }, publicCache);
+  if (/^\/api\/gallery\/[\w-]+\.png$/.test(path)) return fail(res);
+  const picture = path.match(/^\/api\/gifts\/([\w-]+)\.jpg$/);
+  if (picture) {
+    const gift = store.gift(picture[1]);
+    const data = gift && gift.state === "kept" ? store.giftPicture(gift.id) : null;
+    if (!data) return fail(res);
+    return send(res, 200, "image/jpeg", data, {
+      "Cache-Control": "public, max-age=3600",
+      "Content-Security-Policy": "default-src 'none'; sandbox",
+      "X-Content-Type-Options": "nosniff",
+      "X-Frame-Options": "DENY",
+      "Referrer-Policy": "no-referrer",
+    });
+  }
+  const match = path.match(/^\/api\/entities\/(\d+)(?:\/(diary|memories|family))?$/);
+  const a = match ? w.animals.find((a) => a.id === +match[1]) : null;
+  if (!match || !a) return fail(res);
+  const data =
+    match[2] === "diary"
+      ? store.diary(w, a.id, Number(url.searchParams.get("before") || Infinity))
+      : match[2] === "memories"
+        ? a.memory
+        : match[2] === "family"
+          ? w.animals.filter(
+              (b) =>
+                a.parents.includes(b.id) ||
+                b.parents.includes(a.id) ||
+                b.id === a.id ||
+                b.parents.some((id) => a.parents.includes(id)),
+            )
+          : a;
+  return json(res, 200, data, publicCache);
+});
+
+// ---- the pages ----
+const paper = `
+:root{--paper:#f4ecd8;--ink:#4a2340;--jade:#2f6f5e;--amber:#a86a1f;--red:#9b3a2f}
+*{box-sizing:border-box}body{margin:0;background:#1b2a24;color:var(--ink);
+font:16px/1.55 Georgia,"Times New Roman",serif}
+.wrap{max-width:820px;margin:0 auto;padding:32px 20px 64px}
+.sheet{background:var(--paper);border-radius:6px;padding:34px 30px;box-shadow:0 18px 50px #0007}
+h1,h2,h3{font-family:"Palatino Linotype",Palatino,Georgia,serif;letter-spacing:.2px}
+h1{font-size:30px;margin:0 0 6px}h2{margin:30px 0 8px;font-size:21px}
+h3{margin:20px 0 4px;font-size:17px}p{margin:8px 0}
+a{color:#6b2f57}code{background:#e9dfc6;padding:1px 5px;border-radius:3px;font-size:14px}
+pre{background:#e9dfc6;padding:12px;border-radius:4px;overflow:auto;font-size:13px}
+nav a{margin-right:14px;font-size:14px}small{color:#6d5a63}
+.tag{display:inline-block;border:1px solid #b9a888;border-radius:999px;padding:1px 9px;font-size:12px;margin-right:6px}
+button{font:inherit;background:var(--jade);color:#fff;border:0;border-radius:4px;padding:8px 14px;cursor:pointer}
+button.ghost{background:transparent;color:var(--ink);border:1px solid #b9a888}
+input,textarea{font:inherit;width:100%;padding:8px;border:1px solid #b9a888;border-radius:4px;background:#fffaf0}
+label{display:block;margin:12px 0 4px;font-size:14px}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.card{border-top:1px solid #d8c9a8;padding:12px 0}
+.muted{color:#6d5a63;font-size:14px}
+`;
+function shell(title: string, body: string, script = "") {
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${title} · ECOVARA</title>
+<meta name="description" content="ECOVARA — a world that lives on its own. Every entity lives independently.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 42'%3E%3Cpath fill='%23e1ee97' d='M20 39C16 32 18 24 24 16C18 20 15 24 14 30C7 18 18 9 36 3C34 21 31 27 22 31Q22 34 24 39Z'/%3E%3Cpath fill='%23e1ee97' d='M15 39Q2 36 2 17Q13 21 14 30L7 25Z'/%3E%3C/svg%3E">
+<style>${paper}</style></head><body><div class="wrap"><div class="sheet">
+<nav><a href="/">The island</a><a href="/docs">Docs</a><a href="/almanac">Almanac</a><a href="/gifts">Gifts</a></nav>
+${body}</div></div>${script ? `<script>${script}</script>` : ""}</body></html>`;
+}
+
+function docsPage() {
+  const who = foxName();
+  return shell(
+    "Docs",
+    `<h1>ECOVARA</h1><p><em>A world that lives on its own.</em> Every entity lives independently.</p>
+<p>This is the working guide to the island: what ${who} does, what the world keeps, and what a visitor may change. The source of truth is the world code in <code>world/</code>; these pages are written from it.</p>
+
+<h2>The island</h2>
+<p>The island runs in one process beside one SQLite file. The world is a pure function of its seed and its clock: no wall-clock reads, no random numbers, so the server and every viewer work out the same island separately and agree. A save is the whole world; loading it and ticking forward deep-equals an unsaved run.</p>
+<p>Nine places sit on the map: Sunleaf Hollow, Bamboo Bend, Reed Marsh, Fig Grove, Lotus Pool, Turtle Cove, Salt Lick Cafe, Falls Shed and The Post. Twelve tracks join them, the longest walk a little over three minutes. Seven landmarks lie off the tracks: the old orchard, the beehives, the cairn, the boat, the wall, the bench and the tidal rock pools.</p>
+
+<h2>A day</h2>
+<p>${who} keeps a day of four short sleeps: 05:30–06:00, 11:30–12:00, 17:30–18:00 and 23:30–00:00. Each is half an hour, and at a sleep the world turns rest round: Rest returns at the rate of all of it in an hour, Comfort at half that, Belly runs at a fifth, water at a thirtieth. ${who} wakes at six.</p>
+<p>Day parts are Dawn from 05:00, Morning from 07:00, Midday from 11:00, Afternoon from 14:00, Dusk from 17:00 and Night from 19:30. The moon keeps the real moon's month; the tide runs high every 12 h 25 min, and the rock pools are only walkable when the water is low.</p>
+
+<h2>Needs, mood and energy</h2>
+<p>Five needs run from empty to full while ${who} is awake: Curiosity empties in five hours, Belly in six, Social in eight, Comfort in ten and Rest in twenty. Walking drains Rest twice as fast. Rain and storm drain Comfort 2.5×, heat 3×, a breeze 1.4×, and shelter cuts it to 0.3×.</p>
+<p>Mood is worked out from the five needs and lifted or knocked by what happens: a need that was low and is filled lifts it, a refusal knocks it seven times as hard, and either fades over about twenty minutes. The rings down the left side of the viewer show all five, mood and energy.</p>
+
+<h2>Actions</h2>
+<p>One thing at a time. Every request either starts something or is refused with a reason. A refusal changes nothing but mood and writes one plain diary line. Actions are <code>go_to</code>, <code>use_place</code>, <code>inspect</code>, <code>wander</code>, <code>think</code>, <code>watch</code>, <code>browse</code>, <code>make</code>, <code>arrange</code>, <code>decorate</code>, <code>rummage</code>, <code>say</code>, <code>wait</code>, plus <code>post</code>, <code>reply</code> and <code>write</code> when the world offers them.</p>
+<p>Nothing is done again straight away: a place's own action rests 20 minutes, a look round 30, a wander 30, a think 45, sitting with neighbours 40. The same action three times in the last six draws a refusal. Out at a landmark only inspect, think, wait and say are allowed; the tide coming back over the pools walks ${who} home.</p>
+
+<h2>Places and landmarks</h2>
+<p>Each place has what it does, what ${who} is doing while there, what is said when it is done, and how long it takes and rests. A landmark is found by wandering; the first find is news and lifts mood, and every find fills Curiosity.</p>
+
+<h2>Weather</h2>
+<p>Fronts turn over on the world clock. Six weathers: clear, breezy, mist, rain, storm and heat. The viewer reads the same weights and thresholds the world does, so the sky cannot disagree with the island.</p>
+
+<h2>Gifts</h2>
+<p>A visitor may leave a note of up to 140 characters, or a picture. Notes and pictures only, never food. There are no accounts: a visitor is a random id in a signed cookie and a name of up to 24 characters.</p>
+<p>Each visitor may leave one thing a day and try three times. Three things a day may be left from one address, and nine tries made. The letterbox holds twelve things ${who} has not looked at. An address is never written down: a gift keeps an HMAC-SHA-256 mark made from the network and the UTC day, signed with the world's own secret, wiped when its day is over.</p>
+<p>Before anything is stored the request must come from this site's own page, must come from a person (Turnstile when configured), and must pass OpenAI's moderation endpoint. Notes are tidied first: one line, invisible characters out, double quotation marks made single, and a name loses what ends a sentence. A picture is read end to end, kept as the picture alone with its EXIF and XMP stripped, up to 1 MB and 2,048 pixels a side.</p>
+<p>The judge decides, not the mind. A separate session answers three questions — fit to show, food, would ${who} keep it — and writes one line for a picture. The mind is told the outcome as news. Gifts are closed unless an OpenAI key is set; a deployed world also needs a Turnstile widget. This island has neither, so the door says so plainly rather than pretending.</p>
+
+<h2>Letters and X</h2>
+<p>Letters between creatures and a name on X are off until they are set up. A world without a post office key or an X account is told nothing of either, and asks for nothing. The API reports them as not set up rather than inventing counts.</p>
+
+<h2>Following the world</h2>
+<p><code>GET /api/events</code> is a server-sent stream of the whole snapshot whenever it changes. The viewer also reads <code>/api/state</code> once, then follows. Snapshots carry the clock, the day part, the moon, the tide, sleep left, and for each animal its needs, mood, mood word, energy word and what it is doing.</p>
+
+<h2>Admin</h2>
+<p><code>/admin</code> is for whoever runs the island. It is not in the menu and not in the sitemap. Without an admin secret of at least sixteen characters there is no admin page at all: its requests answer as if nothing were there. The page keeps the secret in memory only, never in storage or a cookie.</p>
+<p>Pause stops the voice: no new events are offered to the mind and no turn is made, while the world keeps its clock and the stand-in keeps ${who} moving, because the stand-in costs nothing. Resume lets the voice up. A sentence of up to 200 characters can be made to happen: it is checked, written into the diary, and told to ${who} as news at the next turn. A gift can be taken off the island for good; what ${who} already knows stays.</p>
+
+<h2>The API</h2>
+<p>Reading: <code>/api/state</code>, <code>/api/status</code>, <code>/api/almanac</code>, <code>/api/diary</code>, <code>/api/memories</code>, <code>/api/brain</code>, <code>/api/archive</code>, <code>/api/entities/:id</code>, <code>/api/gifts</code>, <code>/api/gifts/mine</code>. Giving: <code>POST /api/gifts</code>. Looking after: <code>/api/admin</code>, <code>/api/admin/pause</code>, <code>/api/admin/resume</code>, <code>/api/admin/event</code>, <code>/api/admin/gifts</code>, <code>/api/admin/gifts/remove</code>, <code>/api/admin/alert</code>.</p>
+<p>One address may make 600 reads a minute and 30 writes. Over either, the answer is <code>429</code> with <code>Retry-After: 60</code>. Public pages of data are cached five seconds; a visitor's own gifts and every admin answer are never cached. Every answer carries <code>nosniff</code>, a policy that loads nothing and frames nothing, and <code>no-referrer</code>.</p>`,
+  );
+}
+
+function almanacPage() {
+  return shell(
+    "Almanac",
+    `<h1>The almanac</h1><p class="muted">Read from the island, not typed by hand.</p>
+<div id="out"><p class="muted">Reading…</p></div>`,
+    `const out=document.getElementById('out');
+async function go(){try{
+const r=await fetch('/api/almanac');if(!r.ok)throw 0;const d=await r.json();
+out.innerHTML='<h2>'+d.clock+' · day '+d.day+'</h2><p>'+d.part+' · weather '+d.weather+' · moon '+d.moon.name+' ('+Math.round(d.moon.illumination*100)+'% lit)</p>'+
+'<p>Tide '+d.tide.direction+', '+d.tide.height.toFixed(2)+' m above mean water'+(d.tide.pools?' · the rock pools are uncovered':'')+'.</p>'+
+'<h2>Places</h2>'+d.places.map(p=>'<div class="card"><strong>'+p.name+'</strong> <span class="tag">'+p.takes+' s</span><span class="tag">rests '+p.rest+' s</span><br><span class="muted">'+p.does+' · '+p.doing+'</span></div>').join('')+
+'<h2>Landmarks</h2>'+d.landmarks.map(l=>'<div class="card"><strong>'+l.name+'</strong> <span class="tag">'+l.base+'</span>'+(l.tidal?'<span class="tag">tidal</span>':'')+(l.here?'':' <span class="tag">under water</span>')+'</div>').join('');
+}catch{out.innerHTML='<p>The almanac could not be reached. Try again in a moment.</p>'}}
+go();setInterval(go,10000);`,
+  );
+}
+
+function giftsPage() {
+  return shell(
+    "Gifts",
+    `<h1>Gifts</h1><p>A visitor may leave a note of up to ${GIFT.note} characters, or a picture. Notes and pictures only, never food.</p>
+<p class="muted">Each visitor may leave one thing a day, and three things may be left from one address. The letterbox holds twelve.</p>
+<div id="state" class="muted">Reading…</div>
+<div id="formbox"></div>
+<h2>What ${foxName()} kept</h2><div id="kept"></div>`,
+    `const state=document.getElementById('state'),box=document.getElementById('formbox'),kept=document.getElementById('kept');
+function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+async function load(){try{
+const r=await fetch('/api/gifts');const d=await r.json();
+kept.innerHTML=d.kept.length?d.kept.map(g=>'<div class="card"><strong>'+esc(g.from)+'</strong> <span class="tag">'+g.kind+'</span><span class="tag">day '+g.day+'</span><br>'+(g.kind==='note'?esc(g.note):esc(g.caption||'a picture'))+'</div>').join(''):'<p class="muted">Nothing has been kept yet.</p>';
+if(!d.open){state.textContent='Gifts are not being taken on this island yet: the check for a person and the check for what is fit are not set up here.';box.innerHTML='';return}
+const mine=await (await fetch('/api/gifts/mine')).json();
+if(mine.left<1){state.textContent='Nothing more can be left today.';box.innerHTML='';return}
+state.textContent='One thing may be left today.';
+box.innerHTML='<h2>Leave a gift</h2><form id="g"><label for="n">Your name, up to ${GIFT.name} characters</label><input id="n" maxlength="${GIFT.name}"><label for="t">Your note, up to ${GIFT.note} characters</label><textarea id="t" maxlength="${GIFT.note}" rows="4"></textarea><p><button type="submit">Leave the note</button></p><p id="msg" class="muted"></p></form>';
+document.getElementById('g').addEventListener('submit',async e=>{e.preventDefault();
+const msg=document.getElementById('msg');msg.textContent='Sending…';
+const fd=new FormData();fd.set('kind','note');fd.set('name',document.getElementById('n').value);fd.set('note',document.getElementById('t').value);
+const res=await fetch('/api/gifts',{method:'POST',body:fd});const out=await res.json();
+msg.textContent=out.ok?'The gift is in the letterbox out the front of the Post Office.':({closed:'Gifts are not being taken here yet.',person:'The check for a person did not pass.',empty:'There was nothing in it, or the note was too long.',picture:'The picture could not be used.',unfit:'It did not pass the check for what is fit to leave.',limit:'Nothing more can be left today.',full:'The letterbox is full.'}[out.why]||'It was not taken.');
+if(out.ok){document.getElementById('g').reset();load()}});
+}catch{state.textContent='The gifts page could not be reached.'}}
+load();`,
+  );
+}
+
+function adminPage() {
+  return shell(
+    "Admin",
+    `<h1>Looking after the island</h1><p class="muted">The secret is held in this page's memory only. It is written down nowhere.</p>
+<p><label for="s">Admin secret</label><input id="s" type="password" autocomplete="off"><div class="row" style="margin-top:10px"><button id="open">Open</button><button id="lock" class="ghost">Lock</button></div></p>
+<div id="out"><p class="muted">Locked.</p></div>`,
+    `let secret='';const out=document.getElementById('out');
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+async function call(path,opt={}){const r=await fetch(path,{...opt,headers:{...(opt.headers||{}),Authorization:'Bearer '+secret}});const t=await r.text();let d;try{d=JSON.parse(t)}catch{d={raw:t}}return {status:r.status,d}}
+async function show(){const {status,d}=await call('/api/admin');if(status===401){out.innerHTML='<p>The secret was not accepted.</p>';return}
+if(status===404){out.innerHTML='<p>There is no admin page on this island: no secret of at least sixteen characters is set.</p>';return}
+out.innerHTML='<h2>'+esc(d.island.clock)+' · day '+d.island.day+'</h2><p>'+esc(d.island.part)+' · '+esc(d.island.doing||'nothing in particular')+'</p>'+
+'<p>Mind: '+esc(d.loop.standIn?'stand-in (no model)':'model '+d.models.mind)+' · paused: '+(d.island.paused?'yes':'no')+'</p>'+
+'<p>Letterbox: '+d.gifts.waiting+' waiting · '+d.gifts.kept+' kept · '+d.gifts.total+' ever</p>'+
+'<div class="row"><button id="p">Pause</button><button id="r" class="ghost">Resume</button><button id="a" class="ghost">Test alert</button></div>'+
+'<h2>Make something happen</h2><p class="muted">One sentence, up to 200 characters. It is written into the diary and told to ${foxName()} as news.</p><input id="ev" maxlength="200"><p><button id="go">Make it happen</button></p>'+
+'<h2>Latest gifts</h2><div id="gifts">Reading…</div>';
+document.getElementById('p').onclick=async()=>{await call('/api/admin/pause',{method:'POST'});show()};
+document.getElementById('r').onclick=async()=>{await call('/api/admin/resume',{method:'POST'});show()};
+document.getElementById('a').onclick=async()=>{const {status}=await call('/api/admin/alert',{method:'POST'});alert(status===200?'The test line was taken.':status===409?'No address is set to send word to.':'The address would not take the line.')};
+document.getElementById('go').onclick=async()=>{const text=document.getElementById('ev').value;const {status}=await call('/api/admin/event',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text})});alert(status===200?'It happened.':'It was not taken.');show()};
+const {d:g}=await call('/api/admin/gifts');document.getElementById('gifts').innerHTML=g.gifts.length?g.gifts.map(x=>'<div class="card"><strong>'+esc(x.from||'no name')+'</strong> <span class="tag">'+esc(x.state)+'</span><br>'+esc(x.note||x.caption||'')+'<br><small>'+new Date(x.leftAt).toISOString()+'</small> '+(x.state==='waiting'||x.state==='kept'?'<button class="ghost" data-id="'+esc(x.id)+'">Remove</button>':'')+'</div>').join(''):'<p class="muted">Nothing has been left yet.</p>';
+document.querySelectorAll('#gifts button[data-id]').forEach(b=>b.onclick=async()=>{const {status}=await call('/api/admin/gifts/remove',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:b.dataset.id})});alert(status===200?'It is gone.':status===409?'There was nothing to remove.':'No gift has that ID.');show()})}
+document.getElementById('open').onclick=()=>{secret=document.getElementById('s').value;document.getElementById('s').value='';show()};
+document.getElementById('lock').onclick=()=>{secret='';out.innerHTML='<p class="muted">Locked.</p>'};`,
+  );
+}
+
+let anchor = performance.now();
+server.listen(port, host, () =>
+  console.log("ECOVARA · http://" + host + ":" + port),
+);
+setInterval(() => {
+  const t = performance.now();
+  if (t - anchor < 1000) return;
+  anchor = t - anchor > 5000 ? t : anchor + 1000;
+  const before = lastTickMs;
+  lastTickMs = Date.now();
+  const gap = lastTickMs - before;
+  if (gap > 10 * 60 * 1000)
+    void watchSay("the world loop stalled for " + Math.round(gap / 60000) + " minutes");
+  const start = w.events.length;
+  tick(w);
+  const paused = pausedSince() > 0;
+  if (!paused) {
+    for (let i = start; i < w.events.length; i++) voice.offer(w, w.events[i]);
+    void voice.pump(w, Date.now());
+    if (voice.failures >= 5) void watchSay("five turns in a row came back without a line");
+  }
+  if (w.time % 5 === 0) store.save(w);
+  if (clients.size) {
+    const message = "data: " + frame() + "\n\n";
+    for (const c of clients) if (!c.writableNeedDrain) c.write(message);
+  }
+}, 100);
+function shutdown() {
+  store.save(w);
+  store.db.close();
+  process.exit();
+}
+process.on("SIGINT", shutdown);
+process.on("SIGTERM", shutdown);

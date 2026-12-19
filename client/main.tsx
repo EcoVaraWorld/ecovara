@@ -1,0 +1,952 @@
+import React, { useEffect, useRef, useState } from "react";
+import { createRoot } from "react-dom/client";
+import {
+  VolumeX,
+  Volume2,
+  Map,
+  Info,
+  Sun,
+  Moon,
+  CloudRain,
+  CloudLightning,
+  Wind,
+  CloudFog,
+  Plus,
+  Minus,
+  ScanEye,
+  BookOpen,
+  HeartPulse,
+  PawPrint,
+  GitFork,
+  Brain,
+  X,
+  ChevronRight,
+  LocateFixed,
+  Feather,
+  Utensils,
+  Droplet,
+  Bed,
+  Shield,
+  Venus,
+  Mars,
+  Search,
+  Check,
+  MapPin,
+  Milestone,
+  CircleCheck,
+  Circle,
+  Users,
+  Sparkles,
+  Armchair,
+  Smile,
+  Zap,
+  Mail,
+} from "lucide-react";
+import type { LucideIcon } from "lucide-react";
+import "@fontsource/dm-sans/latin-400.css";
+import "@fontsource/dm-sans/latin-600.css";
+import "@fontsource/fraunces/latin-500.css";
+import "./style.css";
+import { mount, type Viewer } from "./view";
+import { landmarks, place, ground, shore, clamp } from "../world/land";
+import {
+  day,
+  kinds,
+  names,
+  year,
+  seasons,
+  weatherNames,
+} from "../world/species";
+import type { Animal, Snapshot, Entry, Visible } from "../world/sim";
+import { places } from "../world/places";
+import { ambience } from "./sound";
+type Data = Snapshot & { voice: string; gifts?: number };
+const tabs: [string, LucideIcon][] = [
+  ["Vital signs", HeartPulse],
+  ["Diary", BookOpen],
+  ["Memories", Brain],
+  ["Family", GitFork],
+  ["Wildlife", PawPrint],
+];
+const roadmap: { title: string; note: string; done: boolean }[] = [
+  {
+    title: "Every animal brain",
+    note: "Each animal decides, remembers and thinks from its own mind.",
+    done: true,
+  },
+  {
+    title: "The fox's own mind",
+    note: "Five needs, mood, four short sleeps, nine places, seven landmarks and a stand-in when no model is set.",
+    done: true,
+  },
+  {
+    title: "Weathers & seasons",
+    note: "Rain, fog, storms, wind and the turning year.",
+    done: true,
+  },
+  {
+    title: "Docs & almanac",
+    note: "The guide, the API and the almanac pages, all read from the world.",
+    done: true,
+  },
+  {
+    title: "Gifts at the Post Office",
+    note: "Notes and pictures only, never food. The letterbox is built; it opens once the person check and the judge are set.",
+    done: false,
+  },
+  {
+    title: "X account",
+    note: "Animals and humans post their thoughts on X.",
+    done: false,
+  },
+  {
+    title: "Village",
+    note: "A first village takes root at the forest's edge.",
+    done: false,
+  },
+  {
+    title: "Town",
+    note: "The village grows into a living town.",
+    done: false,
+  },
+  {
+    title: "Ways & economics",
+    note: "Paths, trade and an economy linking village and town.",
+    done: false,
+  },
+];
+const rings: [string, LucideIcon, string, (a: Visible) => number][] = [
+  ["Belly", Utensils, "#f6b65e", (a) => a.needs.Belly],
+  ["Rest", Bed, "#9bb7ff", (a) => a.needs.Rest],
+  ["Social", Users, "#f08fa8", (a) => a.needs.Social],
+  ["Curiosity", Sparkles, "#8fd6a8", (a) => a.needs.Curiosity],
+  ["Comfort", Armchair, "#d8b4f2", (a) => a.needs.Comfort],
+  ["Mood", Smile, "#ffd86e", (a) => a.mood * 100],
+  ["Energy", Zap, "#7be0c8", (a) => a.energy],
+];
+function Ring({
+  name,
+  icon: Icon,
+  color,
+  value,
+  click,
+}: {
+  name: string;
+  icon: LucideIcon;
+  color: string;
+  value: number;
+  click: () => void;
+}) {
+  const r = 17,
+    c = 2 * Math.PI * r,
+    v = clamp(value, 0, 100);
+  return (
+    <button
+      className="ring"
+      style={{ color }}
+      aria-label={name + " " + Math.round(v) + "%"}
+      onClick={(event) => {
+        if (event.detail > 0) event.currentTarget.blur();
+        click();
+      }}
+    >
+      <svg className="dial" width="40" height="40" viewBox="0 0 40 40">
+        <circle className="ring-track" cx="20" cy="20" r={r} />
+        <circle
+          className="ring-fill"
+          cx="20"
+          cy="20"
+          r={r}
+          strokeDasharray={((c * v) / 100).toFixed(1) + " " + c.toFixed(1)}
+        />
+      </svg>
+      <Icon size={14} strokeWidth={2} />
+      <span role="tooltip">
+        {name} · {Math.round(v)}%
+      </span>
+    </button>
+  );
+}
+function waitText(seconds: number) {
+  const s = Math.max(0, Math.round(seconds));
+  return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
+}
+function Button({
+  name,
+  icon: Icon,
+  click,
+  active = false,
+  children,
+}: {
+  name: string;
+  icon: LucideIcon;
+  click: () => void;
+  active?: boolean;
+  children?: React.ReactNode;
+}) {
+  return (
+    <button
+      className={"btn" + (active ? " active" : "")}
+      aria-label={name}
+      onClick={(event) => {
+        if (event.detail > 0) event.currentTarget.blur();
+        click();
+      }}
+    >
+      <Icon strokeWidth={1.75} size={21} />
+      {children}
+      <span role="tooltip">{name}</span>
+    </button>
+  );
+}
+function Portrait({ a }: { a: Pick<Visible, "kind"> }) {
+  return (
+    <span className="portrait">
+      {a.kind === "Fox" ? (
+        <svg viewBox="0 0 60 60" width="100%">
+          <path fill="#492816" d="M8 8L24 17H36L52 8L49 30H11Z" />
+          <path
+            fill="#eb722b"
+            d="M9 13L22 21L30 17L38 21L51 13L47 31L53 37L37 45L30 52L23 45L7 37L13 30Z"
+          />
+          <path
+            fill="#ffefca"
+            d="M7 37L19 31L26 37L30 46L34 37L41 31L53 37L37 46L30 52L23 46Z"
+          />
+          <path fill="#ff9e39" d="M30 17L36 31L30 47L24 31Z" />
+          <path
+            fill="#281e1a"
+            d="M16 28L25 32L25 35L19 33ZM44 28L35 32L35 35L41 33ZM25 44H35L30 50Z"
+          />
+        </svg>
+      ) : kinds[a.kind].mode === "air" ? (
+        <Feather />
+      ) : (
+        <PawPrint size={29} />
+      )}
+    </span>
+  );
+}
+function format(t: number) {
+  const d = new Date(t * 1000);
+  return d.toISOString().slice(11, 16);
+}
+function formatClock(t: number) {
+  const d = new Date(t * 1000);
+  return d.toISOString().slice(11, 19);
+}
+function age(a: Animal | Visible, t: number) {
+  const n = ((a as Animal).dead ?? t) - a.born;
+  return n < year
+    ? Math.floor(n / day) + " days"
+    : (n / year).toFixed(1) + " years";
+}
+function MapView({
+  data,
+  a,
+  go,
+}: {
+  data: Data;
+  a: Visible;
+  go: (p: { x: number; z: number }) => void;
+}) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const ctx = ref.current!.getContext("2d")!;
+    for (let x = -110; x <= 110; x++)
+      for (let z = -110; z <= 110; z++) {
+        const y = ground(x, z);
+        ctx.fillStyle =
+          shore(x, z) < 0
+            ? "#70bac0"
+            : y > 5
+              ? "#aab176"
+              : y > 3
+                ? "#628752"
+                : y > 1
+                  ? "#396642"
+                  : "#88a751";
+        ctx.fillRect(220 + x * 2, 220 + z * 2, 2, 2);
+      }
+    for (const b of [...data.animals, a]) {
+      ctx.fillStyle = b === a ? "#ffae39" : "#ffffffae";
+      ctx.beginPath();
+      ctx.arc(220 + b.x * 2, 220 + b.z * 2, b === a ? 7 : 2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }, [data, a]);
+  return (
+    <>
+      <canvas
+        className="map"
+        width="440"
+        height="440"
+        ref={ref}
+        onClick={(e) => {
+          const r = e.currentTarget.getBoundingClientRect();
+          go({
+            x: ((e.clientX - r.x) / r.width) * 220 - 110,
+            z: ((e.clientY - r.y) / r.height) * 220 - 110,
+          });
+        }}
+      />
+      <p>The gold marker is {a.name}. Choose a place to visit.</p>
+      {landmarks.map((l) => (
+        <button className="row" key={l.name} onClick={() => go(l)}>
+          <MapPin size={17} />
+          {l.name}
+          <ChevronRight />
+        </button>
+      ))}
+    </>
+  );
+}
+function Details({
+  tab,
+  a,
+  data,
+  select,
+  go,
+  close,
+}: {
+  tab: string;
+  a: Visible;
+  data: Data;
+  select: (n: number) => void;
+  go: (pt: { x: number; z: number }) => void;
+  close: () => void;
+}) {
+  const foxNow = data.animals.find((b) => b.id === data.fox)?.name ?? "The fox";
+  const [history, setHistory] = useState<Entry[]>([]),
+    [family, setFamily] = useState<Animal[]>([]),
+    [query, setQuery] = useState(""),
+    [archive, setArchive] = useState<Animal>(),
+    [page, setPage] = useState(0);
+  const person = archive ?? a;
+  const [past, setPast] = useState<Animal[]>([]);
+  useEffect(() => {
+    if (tab === "Diary")
+      fetch("/api/archive")
+        .then((r) => r.json())
+        .then(setPast)
+        .catch(() => {});
+  }, [tab]);
+  const ref = useRef<HTMLElement>(null);
+  useEffect(() => {
+    ref.current?.focus();
+  }, []);
+  useEffect(() => {
+    let done = false;
+    if (tab === "Diary" || tab === "Family") {
+      const base = "/api/entities/" + person.id;
+      const update = () =>
+        fetch(
+          base +
+            (tab === "Diary"
+              ? "/diary" + (page ? "?before=" + page : "")
+              : "/family"),
+        )
+          .then((r) => r.json())
+          .then((r) => {
+            if (!done) (tab === "Diary" ? setHistory : setFamily)(r);
+          })
+          .catch(() => {});
+      update();
+      const id = setInterval(update, 4000);
+      return () => {
+        done = true;
+        clearInterval(id);
+      };
+    }
+  }, [person.id, tab, page]);
+  return (
+    <aside
+      ref={ref}
+      tabIndex={-1}
+      role="dialog"
+      aria-label={tab}
+      className={tab === "Roadmap" ? "roadmap" : undefined}
+    >
+      <header>
+        <h2>{tab}</h2>
+        <Button name="Close" icon={X} click={close} />
+      </header>
+      <section>
+        {tabs.slice(0, 4).some(([t]) => t === tab) && (
+          <div className="who">
+            <Portrait a={person} />
+            <div>
+              <h3>{person.name}</h3>
+              {person.kind} · {age(person, data.time)}
+            </div>
+          </div>
+        )}
+        {tab === "Vital signs" && (
+          <>
+            {(
+              [
+                ["Health", HeartPulse, a.health],
+                ["Fullness", Utensils, a.food],
+                ["Hydration", Droplet, a.water],
+                ["Rest", Bed, a.energy],
+                ["Safety", Shield, a.safety],
+              ] as const
+            ).map(([title, Icon, v]) => (
+              <div key={title} className="meter">
+                <div>
+                  <Icon size={17} />
+                  {title}
+                  <strong>{Math.round(v)}%</strong>
+                </div>
+                <progress value={v} max="100" />
+              </div>
+            ))}
+            <p>
+              {a.doing || a.act}
+              {a.doing && a.doing.includes(places[a.here]?.name ?? "\u0000")
+                ? ""
+                : " · " + (places[a.here]?.name ?? place(a))}
+              .{" "}
+              {a.sick > data.time ? "Recovering from illness." : ""}
+            </p>
+            <small>
+              {a.bold > 0.6 ? "Bold" : "Cautious"} ·{" "}
+              {a.curiosity > 0.5 ? "Inquisitive" : "Reserved"}
+              {a.id === data.fox
+                ? " · Mood " + a.moodWord.toLowerCase() + " · Feeling " + a.energyWord.toLowerCase()
+                : ""}
+            </small>
+            <h4>Mind</h4>
+            {(
+              [
+                ["Belly", Utensils, a.needs.Belly],
+                ["Rest", Bed, a.needs.Rest],
+                ["Social", Users, a.needs.Social],
+                ["Curiosity", Sparkles, a.needs.Curiosity],
+                ["Comfort", Armchair, a.needs.Comfort],
+                ["Mood", Smile, Math.round(a.mood * 100)],
+                ["Energy", Zap, Math.round(a.energy)],
+              ] as const
+            ).map(([title, Icon, v]) => (
+              <div key={title} className="meter">
+                <div>
+                  <Icon size={17} />
+                  {title}
+                  <strong>{Math.round(v)}%</strong>
+                </div>
+                <progress value={v} max="100" />
+              </div>
+            ))}
+            {data.sleepLeft > 0 && a.id === data.fox && (
+              <small>Asleep · wakes in {waitText(data.sleepLeft)}</small>
+            )}
+          </>
+        )}
+        {tab === "Memories" &&
+          (a.memory.length ? (
+            a.memory.map((m) => <p key={m}>{m}</p>)
+          ) : (
+            <p>
+              After sleeping, {a.name} can keep a few memories from the day.
+            </p>
+          ))}
+        {tab === "Diary" && (
+          <>
+            {past.length > 0 && (
+              <select
+                aria-label="Diary subject"
+                value={person.id}
+                onChange={(e) => {
+                  setHistory([]);
+                  setPage(0);
+                  setArchive(past.find((b) => b.id === Number(e.target.value)));
+                }}
+              >
+                <option value={a.id}>{a.name} · Current</option>
+                {past.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.name} · {b.kind} †
+                  </option>
+                ))}
+              </select>
+            )}
+            {history.map((e) => (
+              <article key={e.key}>
+                <small>
+                  {format(data.origin + e.at)} · Day{" "}
+                  {Math.floor((data.origin + e.at) / day) - Math.floor(data.origin / day) + 1} ·{" "}
+                  {e.type}
+                </small>
+                <div className={e.type}>{e.text}</div>
+              </article>
+            ))}
+            {page > 0 && (
+              <button className="row" onClick={() => setPage(0)}>
+                Newest entries
+              </button>
+            )}
+            {history.length === 60 && (
+              <button
+                className="row"
+                onClick={() => setPage(+history.at(-1)!.key)}
+              >
+                Older entries
+              </button>
+            )}
+          </>
+        )}
+        {tab === "Family" && (
+          <>
+            {!person.parents.length && (
+              <p>{person.name} joined the forest without known parents.</p>
+            )}
+            {family
+              .filter((b) => b.id !== person.id)
+              .map((b) => (
+                <button
+                  className="row"
+                  key={b.id}
+                  onClick={() =>
+                    b.dead !== undefined ? setArchive(b) : select(b.id)
+                  }
+                >
+                  {b.name} ·{" "}
+                  {person.parents.includes(b.id)
+                    ? "Parent"
+                    : b.parents.includes(person.id)
+                      ? "Offspring"
+                      : "Sibling"}{" "}
+                  {b.dead !== undefined ? "†" : ""}
+                  <ChevronRight />
+                </button>
+              ))}
+            {archive && (
+              <>
+                <p>{archive.cause}</p>
+                <button onClick={() => setArchive(undefined)} className="row">
+                  Return to {a.name}
+                </button>
+              </>
+            )}
+          </>
+        )}
+        {tab === "Wildlife" && (
+          <>
+            <label className="search">
+              <Search size={17} />
+              <input
+                placeholder="Find an animal or species"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+              />
+            </label>
+            <p>
+              {data.animals.length} animals ·{" "}
+              {new Set(data.animals.map((b) => b.kind)).size} species
+            </p>
+            {names.map((k) => {
+              const list = data.animals.filter(
+                (b) =>
+                  b.kind === k &&
+                  (b.name + " " + k)
+                    .toLowerCase()
+                    .includes(query.toLowerCase()),
+              );
+              return list.length ? (
+                <details key={k} open={query.length > 0 || a.kind === k}>
+                  <summary>
+                    {k} <small>{list.length}</small>
+                  </summary>
+                  {list.map((b) => (
+                    <button
+                      key={b.id}
+                      className="row"
+                      onClick={() => select(b.id)}
+                    >
+                      {b.name}
+                      <small>{b.act}</small>
+                      {a.id === b.id ? <Check /> : <ChevronRight />}
+                    </button>
+                  ))}
+                </details>
+              ) : null;
+            })}
+          </>
+        )}
+        {tab === "Roadmap" && (
+          <>
+            <p className="roadmap-lede">
+              Where ECOVARA is headed. Each line is ticked as it goes live in
+              the forest.
+            </p>
+            <ul className="roadmap-list">
+              {roadmap.map((item) => (
+                <li key={item.title} className={item.done ? "done" : "next"}>
+                  {item.done ? (
+                    <CircleCheck aria-label="Complete" />
+                  ) : (
+                    <Circle aria-label="Planned" />
+                  )}
+                  <div>
+                    <strong>
+                      {item.title === "The fox's own mind"
+                        ? foxNow + "'s own mind"
+                        : item.title}
+                    </strong>
+                    <small>{item.note}</small>
+                  </div>
+                </li>
+              ))}
+            </ul>
+            <p className="roadmap-count">
+              {roadmap.filter((i) => i.done).length} of {roadmap.length} live ·
+              the rest is on the way.
+            </p>
+          </>
+        )}
+        {tab === "Region map" && <MapView data={data} a={a} go={go} />}
+        {tab === "World clock" && (
+          <>
+            <h3>{formatClock(data.origin + data.time)}</h3>
+            <p>
+              {data.part} · Day {data.day} ·{" "}
+              {seasons[data.season]} · {weatherNames[data.weather]}
+            </p>
+            <p>
+              Moon: {data.moon.name} ·{" "}
+              {Math.round(data.moon.illumination * 100)}% lit
+            </p>
+            <p>
+              Tide {data.tide.direction},{" "}
+              {data.tide.height >= 0 ? "+" : ""}
+              {data.tide.height.toFixed(2)} m
+              {data.tide.pools ? " · the rock pools are uncovered" : ""}
+            </p>
+            {data.sleepLeft > 0 && (
+              <p>Asleep at Sunleaf Hollow · wakes in {waitText(data.sleepLeft)}</p>
+            )}
+            <p>
+              Time passes at the same pace as yours. The forest keeps living
+              while the local server runs.
+            </p>
+            <p>
+              <a href="/almanac" target="_blank" rel="noreferrer">
+                The almanac
+              </a>{" "}
+              ·{" "}
+              <a href="/docs" target="_blank" rel="noreferrer">
+                Docs
+              </a>{" "}
+              ·{" "}
+              <a href="/gifts" target="_blank" rel="noreferrer">
+                Gifts
+              </a>
+            </p>
+          </>
+        )}
+        {tab === "About" && (
+          <>
+            <h3>ECOVARA</h3>
+            <p>Every entity lives independently.</p>
+            <p>
+              An autonomous forest. Every animal finds food, reacts to danger
+              and remembers places on its own.
+            </p>
+            <h4>Explore</h4>
+            <p>
+              Click an animal to follow it. Drag to orbit. Scroll or pinch to
+              zoom. Shift-drag or use the arrow keys to roam. Press Escape to
+              close a panel.
+            </p>
+            <h4>Thoughts</h4>
+            <p>{data.voice} · Words never decide what happens in the forest.</p>
+            <h4>Read</h4>
+            <p>
+              <a href="/docs" target="_blank" rel="noreferrer">
+                Docs
+              </a>{" "}
+              ·{" "}
+              <a href="/almanac" target="_blank" rel="noreferrer">
+                Almanac
+              </a>{" "}
+              ·{" "}
+              <a href="/gifts" target="_blank" rel="noreferrer">
+                Gifts
+              </a>
+            </p>
+            <p>
+              <a href="https://ecovara.world/" target="_blank" rel="noreferrer">
+                ecovara.world
+              </a>{" "}
+              · A world that lives on its own.
+            </p>
+            <p>
+              Inspired by{" "}
+              <a href="https://pikku.world/" target="_blank" rel="noreferrer">
+                Pikku
+              </a>{" "}
+              by Hayden Bleasel.
+            </p>
+          </>
+        )}
+      </section>
+    </aside>
+  );
+}
+function App() {
+  const canvas = useRef<HTMLCanvasElement>(null),
+    viewer = useRef<Viewer>(null),
+    sound = useRef<ReturnType<typeof ambience>>(null);
+  const [data, setData] = useState<Data>(),
+    [panel, setPanel] = useState(""),
+    [chosen, pick] = useState(0),
+    [free, setFree] = useState(false),
+    [audio, setAudio] = useState(false),
+    [offline, disconnect] = useState(false),
+    [error, setError] = useState(false);
+  const id = useRef(0),
+    lastFox = useRef(0);
+  function select(n: number) {
+    id.current = n;
+    pick(n);
+    viewer.current?.track(n);
+    setFree(false);
+    setPanel("");
+  }
+  function show(t: string) {
+    setPanel(panel === t ? "" : t);
+  }
+  useEffect(() => {
+    try {
+      viewer.current = mount(canvas.current!, select, () => setFree(true));
+    } catch (e) {
+      console.error(e);
+      setError(true);
+      return;
+    }
+    const s = new EventSource("/api/events");
+    s.onmessage = (e) => {
+      const w: Data = JSON.parse(e.data);
+      disconnect(false);
+      setData(w);
+      viewer.current?.update(w);
+      if (
+        !w.animals.some((a) => a.id === id.current) ||
+        (id.current === lastFox.current && lastFox.current !== w.fox)
+      )
+        select(w.fox);
+      lastFox.current = w.fox;
+      sound.current?.update(
+        w,
+        w.animals.find((a) => a.id === id.current)!,
+      );
+    };
+    s.onerror = () => disconnect(true);
+    const key = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setPanel("");
+    };
+    document.addEventListener("keydown", key);
+    return () => {
+      s.close();
+      document.removeEventListener("keydown", key);
+    };
+  }, []);
+  const a = data?.animals.find((v) => v.id === chosen),
+    time = (data?.origin ?? 0) + (data?.time ?? 0),
+    night = time % day < 6 * 3600 || time % day >= 18 * 3600;
+  const Weather = [
+    night ? Moon : Sun,
+    Wind,
+    CloudFog,
+    CloudRain,
+    CloudLightning,
+    Sun,
+  ][data?.weather ?? 0];
+  return (
+    <>
+      <canvas
+        id="scene"
+        ref={canvas}
+        aria-label="Live world. Drag to orbit, scroll to zoom, arrow keys to roam."
+      />
+      {a && data ? (
+        <>
+          <div className="wash" />
+          <div className="brand">
+            <svg width="38" height="40" viewBox="0 0 40 42" fill="currentColor">
+              <path d="M20 39C16 32 18 24 24 16C18 20 15 24 14 30C7 18 18 9 36 3C34 21 31 27 22 31Q22 34 24 39Z" />
+              <path d="M15 39Q2 36 2 17Q13 21 14 30L7 25Z" />
+            </svg>
+            ECOVARA
+          </div>
+          <div className="clock glass">
+            <Button
+              name={"World clock · " + data.part}
+              icon={Weather}
+              click={() => show("World clock")}
+            >
+              <b>{formatClock(time)}</b>
+              <i />
+              Day {data.day}
+              <i />
+              {weatherNames[data.weather]}
+            </Button>
+          </div>
+          <div className="daypart glass">
+            <Moon size={13} />
+            {data.part} · {data.moon.name}
+          </div>
+          {!!data.gifts && (
+            <a className="letterbox glass" href="/gifts">
+              <Mail size={15} />
+              {data.gifts} in the letterbox
+            </a>
+          )}
+          <div className="tools">
+            <Button
+              name="Region map"
+              icon={Map}
+              click={() => show("Region map")}
+            />
+            <Button
+              name={audio ? "Mute" : "Sound"}
+              icon={audio ? Volume2 : VolumeX}
+              click={() => {
+                if (sound.current) {
+                  sound.current.stop();
+                  sound.current = null;
+                } else {
+                  sound.current = ambience();
+                  sound.current.update(data, a);
+                }
+                setAudio(!audio);
+              }}
+            />
+            <Button name="About" icon={Info} click={() => show("About")} />
+            <Button
+              name="Roadmap"
+              icon={Milestone}
+              click={() => show("Roadmap")}
+            />
+          </div>
+          {offline && <div className="status">Reconnecting to the forest…</div>}
+          {!free &&
+            a.thought &&
+            a.thoughtAt != null &&
+            data.time - a.thoughtAt < 10 && (
+              <div className="bubble">{a.thought}</div>
+            )}
+          <div className="rings glass" aria-label="Needs and mood">
+            {rings.map(([name, Icon, color, get]) => (
+              <Ring
+                key={name}
+                name={name}
+                icon={Icon}
+                color={color}
+                value={get(a)}
+                click={() => show("Vital signs")}
+              />
+            ))}
+          </div>
+          <div className="profile">
+            <button
+              className="track"
+              aria-label={"Follow " + a.name}
+              onClick={() => select(a.id)}
+            >
+              <Portrait a={a} />
+              <span>
+                <strong>
+                  {a.name} {a.female ? <Venus /> : <Mars />}
+                </strong>
+                <span className="caption">
+                  {a.kind} <i /> {free ? "Free camera" : a.doing || a.act}
+                </span>
+              </span>
+            </button>
+          </div>
+          {(data.sleepLeft > 0 || a.act === "Sleeping") && (
+            <div className="slip glass">
+              <Moon size={15} />
+              <span>
+                Asleep{a.doing && a.act !== "Sleeping" ? " · " + a.doing : ""}
+                {data.sleepLeft > 0 && (
+                  <>
+                    {" · "}
+                    <b>Wakes in {waitText(data.sleepLeft)}</b>
+                  </>
+                )}
+              </span>
+            </div>
+          )}
+          <nav className="glass">
+            {tabs.map(([name, Icon]) => (
+              <Button
+                key={name}
+                name={name}
+                icon={Icon}
+                active={panel === name}
+                click={() => show(name)}
+              />
+            ))}
+          </nav>
+          <div className="camera">
+            <div className="glass zoom">
+              <Button
+                name="Zoom in"
+                icon={Plus}
+                click={() => viewer.current?.zoom(0.71)}
+              />
+              <Button
+                name="Zoom out"
+                icon={Minus}
+                click={() => viewer.current?.zoom(1.4)}
+              />
+            </div>
+            <Button
+              name="Aerial view"
+              icon={ScanEye}
+              click={() => viewer.current?.aerial()}
+            />
+            <Button
+              name={"Center on " + a.name}
+              icon={LocateFixed}
+              click={() => select(a.id)}
+            />
+            {a.id !== data.fox && (
+              <Button
+                name="Return to fox"
+                icon={PawPrint}
+                click={() => select(data.fox)}
+              />
+            )}
+          </div>
+          {panel && (
+            <Details
+              key={panel + a.id}
+              tab={panel}
+              data={data}
+              a={a}
+              select={select}
+              go={(pt) => {
+                viewer.current?.go(pt);
+                setFree(true);
+                setPanel("");
+              }}
+              close={() => setPanel("")}
+            />
+          )}
+        </>
+      ) : (
+        <div className="status">
+          {error
+            ? "WebGL 2 is required. Enable hardware acceleration in this browser."
+            : offline
+              ? "Waiting for the local server…"
+              : "Entering ECOVARA…"}
+        </div>
+      )}
+    </>
+  );
+}
+createRoot(document.getElementById("root")!).render(<App />);
