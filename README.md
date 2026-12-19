@@ -4,7 +4,7 @@
 
 A local, real-time jungle for observing autonomous wildlife. The first release covers the forest. The future village and town are outside this build.
 
-Live at [ecovara.world](https://ecovara.world). Source: [github.com/EcoVaraWorld/ecovara](https://github.com/EcoVaraWorld/ecovara) (MIT). Self-hosting and deployment notes: [deploy/README.md](deploy/README.md).
+Live at [ecovara.world](https://ecovara.world). Source: [github.com/EcoVaraWorld/ecovara](https://github.com/EcoVaraWorld/ecovara) (MIT). Follow the world on [X](https://x.com/EcoVaraWorld). Self-hosting and deployment notes: [deploy/README.md](deploy/README.md).
 
 ## Run
 

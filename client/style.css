@@ -84,6 +84,7 @@ aside {
 .glass,
 .tools > .btn,
 .camera > .btn,
+.social > .btn,
 .bubble {
   background: #102922c9;
   backdrop-filter: blur(17px);
@@ -188,10 +189,41 @@ nav svg {
   height: 23px;
 }
 .camera {
-  bottom: 30px;
+  bottom: 92px;
   right: 30px;
   gap: 10px;
   flex-direction: column;
+}
+.social {
+  position: fixed;
+  right: 30px;
+  bottom: 30px;
+  display: flex;
+  gap: 8px;
+  z-index: 4;
+}
+.social .btn {
+  border-radius: 50%;
+  color: #fcf8e9;
+  text-decoration: none;
+}
+.social .btn svg {
+  display: block;
+}
+.social .btn:last-child [role="tooltip"] {
+  right: 0;
+  left: auto;
+  transform: none;
+}
+.follow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+}
+.follow a {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 .zoom {
   display: flex;
@@ -631,6 +663,10 @@ aside.roadmap section {
     right: 15px;
     bottom: 96px;
   }
+  .social {
+    right: 15px;
+    bottom: 20px;
+  }
   .bubble {
     bottom: 173px;
     font-size: 14px;
@@ -700,6 +736,13 @@ aside.roadmap section {
   }
   .profile {
     bottom: 102px;
+  }
+  .camera {
+    bottom: 198px;
+  }
+  .social {
+    flex-direction: column;
+    bottom: 100px;
   }
   aside {
     top: 62px;
