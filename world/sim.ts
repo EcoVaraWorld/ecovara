@@ -24,6 +24,7 @@ import {
   names,
   year,
   type Action,
+  type FoodType,
   type Kind,
 } from "./species";
 import { foxDecide, foxDrift, foxMood, type Plan } from "./actions";
@@ -96,7 +97,7 @@ export type Entry = {
   key: string;
 };
 type Food = Point & {
-  type: "fruit" | "grass" | "insects" | "carrion";
+  type: FoodType;
   ready: number;
   expires?: number;
 };
@@ -228,6 +229,14 @@ function homeFor(k: Kind, n: number, w: World) {
   }
   return pick(grass, u);
 }
+// Bamboo grows only in the grove at Bamboo Bend; a species eats a bamboo item
+// only when its eats list names bamboo.
+const bambooAt = grass.filter((q) => dist(q, p(-36, 17)) < 16);
+function seedBamboo(w: World) {
+  for (let i = 0; i < bambooAt.length; i++)
+    if (hash(w.seed, "bamboo", i) < 0.72)
+      w.food.push({ ...bambooAt[i], type: "bamboo", ready: 0 });
+}
 export function create(seed: string, origin: number) {
   const w: World = {
     seed,
@@ -274,6 +283,7 @@ export function create(seed: string, origin: number) {
         : pick(grass, hash(seed, "grass", i));
     w.food.push({ ...spot(pt), type, ready: 0 });
   }
+  seedBamboo(w);
   climate(w);
   return w;
 }
@@ -425,7 +435,12 @@ function finish(w: World, a: Animal) {
   if (a.resource !== undefined) {
     const f = w.food[a.resource];
     delete a.resource;
-    if (f && dist(f, a) < 2 && f.ready <= w.time) {
+    if (
+      f &&
+      dist(f, a) < 2 &&
+      f.ready <= w.time &&
+      kinds[a.kind].eats.includes(f.type)
+    ) {
       a.food = clamp(a.food + 49, 0, 100);
       a.learned = spot(a);
       f.ready =
@@ -785,20 +800,12 @@ function decide(w: World, a: Animal, near: Animal[]) {
       act(w, a, s.diet === "fisher" ? "Fishing" : "Hunting", 5, prey, prey)
     )
       return;
-    const diet =
-      s.diet === "hunter"
-        ? ["carrion"]
-        : s.diet === "grazer"
-          ? ["grass"]
-          : s.diet === "insects" || s.diet === "fisher"
-            ? ["insects"]
-            : ["fruit", "insects", "carrion"];
     const food = nearest(
       a.learned && dist(a, a.learned) < 20 ? a.learned : a,
       w.food.filter(
         (f) =>
           f.ready <= w.time &&
-          diet.includes(f.type) &&
+          s.eats.includes(f.type) &&
           connected(a, f, s.mode) &&
           (s.mode !== "water" || shore(f.x, f.z) < 0) &&
           (s.mode !== "land" || shore(f.x, f.z) > 0),
@@ -1046,6 +1053,7 @@ export type Visible = Snapshot["animals"][number];
 
 /** Fill the fox-layer fields on animals from a save written before the mind existed. */
 export function hydrate(w: World) {
+  if (!w.food.some((f) => f.type === "bamboo")) seedBamboo(w);
   for (const a of w.animals) {
     const at = { x: a.x, z: a.z };
     if (typeof a.social !== "number") a.social = 80;

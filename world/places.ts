@@ -1,5 +1,6 @@
 import { p, type Point } from "./land";
 import type { Need } from "./feelings";
+import type { FoodType } from "./species";
 
 // ECOVARA's fox layer: nine places, twelve tracks,
 // activities with a cost and a rest, and seven landmarks off the tracks. All of this is
@@ -25,6 +26,8 @@ export type Place = {
   /** Past-tense phrase for the diary line when the use ends. */
   done: string;
   good: Partial<Record<Need, number>>;
+  /** Food at this place; the Belly gain only feeds species whose eats list matches. */
+  food?: FoodType[];
   takes: number;
   rest: number;
   shelter: boolean;
@@ -61,6 +64,7 @@ export const places: Record<PlaceId, Place> = {
     doing: "Feeding at Bamboo Bend",
     done: "had a feed",
     good: { Belly: 48 },
+    food: ["bamboo", "fruit", "insects"],
     takes: m(10),
     rest: m(45),
     shelter: false,
@@ -97,6 +101,7 @@ export const places: Record<PlaceId, Place> = {
     doing: "Drinking at Lotus Pool",
     done: "had a drink",
     good: { Comfort: 28, Belly: 8 },
+    food: ["grass", "insects"],
     takes: m(3),
     rest: m(20),
     shelter: false,

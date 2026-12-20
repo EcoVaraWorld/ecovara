@@ -9,7 +9,7 @@ import {
 import type { PlaceId, LandmarkKey } from "./places";
 import { tide, sleepTime } from "./cycle";
 import { moodValue, type Need, needValue } from "./feelings";
-import { day } from "./species";
+import { day, kinds } from "./species";
 import type { Animal, World } from "./sim";
 
 // The fox's action layer: the thirteen things a mind may ask for (plus post, reply and
@@ -342,6 +342,16 @@ export function applyAction(
           "You did that not long ago. Give it another " + formatWait(a.cool[key] - w.time) + ".",
           a.name + " went to " + name + " again for the same thing and stopped.",
         );
+      if (
+        place.good.Belly &&
+        !(place.food ?? []).some((f) => kinds[a.kind].eats.includes(f))
+      )
+        return refuse(
+          w,
+          a,
+          a.kind + " does not eat anything at " + name + ".",
+          a.name + " went to " + name + " for a feed and found nothing it eats.",
+        );
       startDo(
         w,
         a,
@@ -650,8 +660,15 @@ function complete(w: World, a: Animal) {
   };
   switch (plan.action) {
     case "use_place": {
-      for (const [need, amount] of Object.entries(place.good))
+      const eats = kinds[a.kind].eats;
+      for (const [need, amount] of Object.entries(place.good)) {
+        if (
+          need === "Belly" &&
+          !(place.food ?? []).some((f) => eats.includes(f))
+        )
+          continue;
         take(need as Need, amount as number);
+      }
       if (a.here === "soak") {
         if (a.water < 40) feltBetter = true;
         a.water = 100;
