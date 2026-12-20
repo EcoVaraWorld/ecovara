@@ -149,6 +149,24 @@ header .btn [role="tooltip"] {
   left: auto;
   transform: none;
 }
+.tools .btn.token svg {
+  color: #ffdc85;
+}
+.tools .btn.token.copied {
+  background: #3d5a3f;
+  color: #fffdd3;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
 .clock,
 nav,
 .status,

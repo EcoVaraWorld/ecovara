@@ -41,6 +41,7 @@ import {
   Smile,
   Zap,
   Mail,
+  CircleDollarSign,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import "@fontsource/dm-sans/latin-400.css";
@@ -68,6 +69,7 @@ const tabs: [string, LucideIcon][] = [
   ["Family", GitFork],
   ["Wildlife", PawPrint],
 ];
+const tokenCA = "ecovara...pump";
 const roadmap: { title: string; note: string; done: boolean }[] = [
   {
     title: "Every animal brain",
@@ -176,17 +178,19 @@ function Button({
   icon: Icon,
   click,
   active = false,
+  className = "",
   children,
 }: {
   name: string;
   icon: LucideIcon;
   click: () => void;
   active?: boolean;
+  className?: string;
   children?: React.ReactNode;
 }) {
   return (
     <button
-      className={"btn" + (active ? " active" : "")}
+      className={"btn" + (active ? " active" : "") + (className ? " " + className : "")}
       aria-label={name}
       onClick={(event) => {
         if (event.detail > 0) event.currentTarget.blur();
@@ -774,9 +778,35 @@ function App() {
     [free, setFree] = useState(false),
     [audio, setAudio] = useState(false),
     [offline, disconnect] = useState(false),
-    [error, setError] = useState(false);
+    [error, setError] = useState(false),
+    [copied, setCopied] = useState(false);
   const id = useRef(0),
-    lastFox = useRef(0);
+    lastFox = useRef(0),
+    copyTimer = useRef(0);
+  async function copyToken() {
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(tokenCA);
+      } else {
+        const field = document.createElement("textarea");
+        field.value = tokenCA;
+        field.setAttribute("readonly", "");
+        field.style.position = "fixed";
+        field.style.top = "-1000px";
+        field.style.opacity = "0";
+        document.body.appendChild(field);
+        field.select();
+        document.execCommand("copy");
+        field.remove();
+      }
+      setCopied(true);
+      window.clearTimeout(copyTimer.current);
+      copyTimer.current = window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      setCopied(false);
+    }
+  }
+  useEffect(() => () => window.clearTimeout(copyTimer.current), []);
   function select(n: number) {
     id.current = n;
     pick(n);
@@ -874,6 +904,12 @@ function App() {
             </a>
           )}
           <div className="tools">
+            <Button
+              name={copied ? "Copied · " + tokenCA : "Copy token address · " + tokenCA}
+              icon={copied ? Check : CircleDollarSign}
+              className={"token" + (copied ? " copied" : "")}
+              click={copyToken}
+            />
             <Button
               name="Region map"
               icon={Map}
@@ -993,6 +1029,9 @@ function App() {
             )}
           </div>
           <Social />
+          <span className="sr-only" role="status">
+            {copied ? "Token address copied" : ""}
+          </span>
           {panel && (
             <Details
               key={panel + a.id}
