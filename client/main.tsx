@@ -69,7 +69,8 @@ const tabs: [string, LucideIcon][] = [
   ["Family", GitFork],
   ["Wildlife", PawPrint],
 ];
-const tokenCA = "ecovara...pump";
+const tokenCA = "2mvndCpRJSCE9tQFjrnwQpnaFzm4TXKu1CrsDwgypump";
+const tokenShort = tokenCA.slice(0, 7) + "..." + tokenCA.slice(-4);
 const roadmap: { title: string; note: string; done: boolean }[] = [
   {
     title: "Every animal brain",
@@ -905,7 +906,7 @@ function App() {
           )}
           <div className="tools">
             <Button
-              name={copied ? "Copied · " + tokenCA : "Copy token address · " + tokenCA}
+              name={copied ? "Copied · " + tokenShort : "Copy token address · " + tokenShort}
               icon={copied ? Check : CircleDollarSign}
               className={"token" + (copied ? " copied" : "")}
               click={copyToken}
