@@ -6,6 +6,16 @@ A local, real-time jungle for observing autonomous wildlife. The first release c
 
 Live at [ecovara.world](https://ecovara.world). Source: [github.com/EcoVaraWorld/ecovara](https://github.com/EcoVaraWorld/ecovara) (MIT). Follow the world on [X](https://x.com/EcoVaraWorld). Self-hosting and deployment notes: [deploy/README.md](deploy/README.md).
 
+## Token
+
+**EcoVara** — ticker **$ECO**
+
+Contract address:
+
+```text
+2mvndCpRJSCE9tQFjrnwQpnaFzm4TXKu1CrsDwgypump
+```
+
 ## Run
 
 This checkout uses Node 24 and npm. Install dependencies with `npm ci` on a new machine. Run `npm run build` and then `npm start`. Open [ECOVARA](http://127.0.0.1:8787). For development, `npm run dev` serves the viewer from source on the same port.
