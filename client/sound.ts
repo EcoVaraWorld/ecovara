@@ -1,5 +1,5 @@
 import type { Snapshot, Visible } from "../world/sim";
-import { shore, clamp } from "../world/land";
+import { clamp } from "../world/land";
 import { names, type Kind } from "../world/species";
 type Cue = "alarm" | "flee" | "sing" | "hunt" | "idle";
 type Voice = { buffer: AudioBuffer; norm: number };
@@ -44,26 +44,13 @@ function loudness(buffer: AudioBuffer) {
   return clamp(0.105 / Math.max(rms, 1e-4), 0.3, 4);
 }
 export function ambience() {
+  // No synthesised bed or oscillator chirps: the old noise loop sat at one level and
+  // read as a constant buzz. Only recorded animal calls play.
   const ctx = new AudioContext(),
-    buffer = ctx.createBuffer(1, ctx.sampleRate * 4, ctx.sampleRate),
-    n = buffer.getChannelData(0);
-  if (ctx.state === "suspended") void ctx.resume();
-  for (let i = 0; i < n.length; i++)
-    n[i] = (Math.sin(i * 12.9898) * 43758.5453) % 1;
-  const src = ctx.createBufferSource(),
-    filter = ctx.createBiquadFilter(),
-    vol = ctx.createGain(),
-    pan = ctx.createStereoPanner(),
     bus = ctx.createGain();
-  src.buffer = buffer;
-  src.loop = true;
-  filter.type = "lowpass";
-  filter.frequency.value = 450;
-  vol.gain.value = 0.08;
+  if (ctx.state === "suspended") void ctx.resume();
   bus.gain.value = 0.85;
   bus.connect(ctx.destination);
-  src.connect(filter).connect(vol).connect(pan).connect(ctx.destination);
-  src.start();
   const voices = new Map<string, Voice>(),
     loading = new Set<string>(),
     lastAnimal = new Map<number, number>(),
@@ -141,51 +128,6 @@ export function ambience() {
     update(w: Snapshot, a: Visible) {
       if (!a || !live) return;
       if (ctx.state === "suspended") void ctx.resume();
-      const t = ctx.currentTime,
-        rain = w.weather === 4 || w.weather === 3;
-      filter.frequency.setTargetAtTime(
-        rain ? 2600 : 600 + Math.sin(t * 0.4) * 200,
-        t,
-        0.55,
-      );
-      vol.gain.setTargetAtTime(
-        0.055 +
-          clamp(1 - Math.abs(shore(a.x, a.z)) / 14) * 0.14 +
-          (rain ? 0.1 : 0),
-        t,
-        0.5,
-      );
-      pan.pan.setTargetAtTime(Math.sin(t * 0.23) * 0.4, t, 0.5);
-      if (w.time % 6 === 0 || a.alarm > w.time) {
-        const bird =
-          w.animals.find((b) => b.act === "Singing" || b.alarm > w.time) ??
-          w.animals.find((b) => b.kind === "Owl");
-        if (bird) {
-          const night =
-            (w.origin + w.time) % 86400 > 66700 ||
-            (w.origin + w.time) % 86400 < 18900;
-          const freq =
-            a.alarm > w.time ? 570 : night ? 390 : 2100 + Math.sin(t) * 250;
-          for (let i = 0; i < 2; i++) {
-            const o = ctx.createOscillator(),
-              g = ctx.createGain(),
-              p = ctx.createStereoPanner(),
-              at = t + i * 0.28;
-            p.pan.value = clamp((bird.x - a.x) / 24, -1, 1);
-            o.frequency.setValueAtTime(freq, at);
-            o.frequency.exponentialRampToValueAtTime(
-              freq * (night ? 0.8 : 1.42),
-              at + 0.14,
-            );
-            g.gain.setValueAtTime(0, at);
-            g.gain.linearRampToValueAtTime(0.016, at + 0.03);
-            g.gain.exponentialRampToValueAtTime(0.0001, at + 0.25);
-            o.connect(g).connect(p).connect(ctx.destination);
-            o.start(at);
-            o.stop(at + 0.29);
-          }
-        }
-      }
       // real animal calls: behavioural cues first, then proximity chatter around the followed animal
       const real = performance.now() / 1000;
       step++;
