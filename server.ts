@@ -373,7 +373,12 @@ const server = createServer(async (req, res) => {
     if (path === "/gifts") return page(res, 200, giftsPage());
     if (path === "/admin") return adminSecret.length >= 16 ? page(res, 200, adminPage()) : fail(res);
     if (vite) return vite.middlewares(req, res, () => fail(res));
-    if (path !== "/" && !/^\/(assets|sounds)\/[\w.-]+$/.test(path)) return fail(res);
+    if (
+      path !== "/" &&
+      path !== "/og.jpg" &&
+      !/^\/(assets|sounds)\/[\w.-]+$/.test(path)
+    )
+      return fail(res);
     const staticFile = path === "/" ? "dist/index.html" : "dist" + path;
     if (!existsSync(staticFile)) return fail(res);
     const mime: Record<string, string> = {
@@ -834,6 +839,21 @@ function shell(title: string, body: string, script = "") {
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${title} · ECOVARA</title>
 <meta name="description" content="ECOVARA — a world that lives on its own. Every entity lives independently.">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="ECOVARA">
+<meta property="og:title" content="${title} · ECOVARA">
+<meta property="og:description" content="Every entity lives independently. Watch an autonomous forest run itself.">
+<meta property="og:image" content="https://ecovara.world/og.jpg">
+<meta property="og:image:type" content="image/jpeg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="ECOVARA — a world that lives on its own. Tiger, elephant, deer and fox in a jungle beside a village and town roadmap.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:site" content="@EcoVaraWorld">
+<meta name="twitter:title" content="${title} · ECOVARA">
+<meta name="twitter:description" content="Every entity lives independently. Watch an autonomous forest run itself.">
+<meta name="twitter:image" content="https://ecovara.world/og.jpg">
+<meta name="twitter:image:alt" content="ECOVARA — a world that lives on its own. Tiger, elephant, deer and fox in a jungle beside a village and town roadmap.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 42'%3E%3Cpath fill='%23e1ee97' d='M20 39C16 32 18 24 24 16C18 20 15 24 14 30C7 18 18 9 36 3C34 21 31 27 22 31Q22 34 24 39Z'/%3E%3Cpath fill='%23e1ee97' d='M15 39Q2 36 2 17Q13 21 14 30L7 25Z'/%3E%3C/svg%3E">
 <style>${paper}</style></head><body><div class="wrap"><div class="sheet">
 <nav><a href="/">The island</a><a href="/docs">Docs</a><a href="/almanac">Almanac</a><a href="/gifts">Gifts</a></nav>
