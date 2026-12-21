@@ -1,6 +1,17 @@
 import * as T from "three";
 import { Batch, PI } from "./art";
-import { clamp, ground, hash, shore, trees } from "../world/land";
+import {
+  clamp,
+  ground,
+  hash,
+  shore,
+  townCenter,
+  townRoadDist,
+  trees,
+  villageCenter,
+  villagePathDist,
+} from "../world/land";
+import { villagePlaces, villagePlaceList } from "../world/village";
 const tau = 2 * PI;
 const lush = [
   "#1c693f",
@@ -46,28 +57,39 @@ transformed.y -= power * sway * 0.016 * abs(sin(gust));`,
     indices = [];
   const col = new T.Color();
   for (let j = -130; j <= 130; j++)
-    for (let i = -130; i <= 130; i++) {
+    for (let i = -130; i <= 170; i++) {
       const x = i + (hash(i, j, 1) - 0.5) * 0.6,
         z = j + (hash(i, j, 2) - 0.5) * 0.6;
       const h = ground(x, z),
         d = shore(x, z),
-        trail = Math.abs(x - 3 * Math.sin(z * 0.224) - 0.4);
+        trail = Math.abs(x - 3 * Math.sin(z * 0.224) - 0.4),
+        vp = villagePathDist(x, z),
+        tr = Math.hypot(x - townCenter.x, z - townCenter.z),
+        td = townRoadDist(x, z),
+        vr = Math.hypot(x - villageCenter.x, z - villageCenter.z),
+        gardenD = Math.hypot(x - villagePlaces.garden.at.x, z - villagePlaces.garden.at.z);
       pos.push(x, h, z);
       const base =
         d < -0.1
           ? "#297768"
           : d < 1
             ? "#d7b479"
-            : trail < 1.05
-              ? "#bb8b50"
-              : Math.sin(0.31 * x) + Math.cos(0.21 * z) > 0
-                ? "#779632"
-                : "#50842e";
+            : gardenD < 4.4
+              ? "#5e462d"
+              : vr < 6.2 || vp < 1.25 || tr < 7.5 || td < 1.25
+                ? "#b88c53"
+                : trail < 1.05
+                  ? "#bb8b50"
+                  : vr < 22 || tr < 20
+                    ? "#7ca042"
+                    : Math.sin(0.31 * x) + Math.cos(0.21 * z) > 0
+                      ? "#779632"
+                      : "#50842e";
       col.set(base).multiplyScalar(0.74 + hash(i, j, 3) * 0.38);
       tints.push(col.r, col.g, col.b);
-      const n = (j + 130) * 261 + i + 130;
-      if (j < 130 && i < 130)
-        indices.push(n, n + 261, n + 1, n + 261, n + 262, n + 1);
+      const n = (j + 130) * 301 + i + 130;
+      if (j < 130 && i < 170)
+        indices.push(n, n + 301, n + 1, n + 301, n + 302, n + 1);
     }
   const geo = new T.BufferGeometry();
   geo.setAttribute("position", new T.Float32BufferAttribute(pos, 3));
@@ -298,7 +320,17 @@ transformed.y -= power * sway * 0.016 * abs(sin(gust));`,
     if (
       d < 0.6 ||
       Math.abs(x - 3 * Math.sin(z * 0.224) - 0.4) < 1 ||
-      Math.hypot(x, z - 10) < 2
+      Math.hypot(x, z - 10) < 2 ||
+      Math.hypot(x - villageCenter.x, z - villageCenter.z) < 6.5 ||
+      Math.hypot(x - villagePlaces.garden.at.x, z - villagePlaces.garden.at.z) < 5 ||
+      villagePathDist(x, z) < 1.6 ||
+      villagePlaceList.some((vp) => Math.hypot(x - vp.at.x, z - vp.at.z) < 3.2) ||
+      [
+        [80, 22],
+        [94, 26],
+        [89, 45],
+        [75, 47],
+      ].some(([hx, hz]) => Math.hypot(x - hx, z - hz) < 3.2)
     )
       continue;
     const { f, b } = chunk(x, z),
@@ -387,7 +419,13 @@ transformed.y -= power * sway * 0.016 * abs(sin(gust));`,
   for (let i = 0; i < 170; i++) {
     const x = hash(i, "log") * 207 - 103,
       z = hash(i, "b") * 202 - 101;
-    if (shore(x, z) < 3 || Math.hypot(x, z - 10) < 7) continue;
+    if (
+      shore(x, z) < 3 ||
+      Math.hypot(x, z - 10) < 7 ||
+      Math.hypot(x - villageCenter.x, z - villageCenter.z) < 23 ||
+      villagePathDist(x, z) < 2.2
+    )
+      continue;
     const { b } = chunk(x, z),
       y = ground(x, z);
     b.line(
@@ -452,11 +490,12 @@ transformed.y -= power * sway * 0.016 * abs(sin(gust));`,
     scene.add(b.root, f.root);
   }
   const horizon = new Batch(matte);
-  for (let i = 0; i < 70; i++) {
-    const x = Math.cos(i * 2.4) * 156,
-      z = Math.sin(i * 2.4) * 156,
-      h = 20 + hash(i, "h") * 49;
-    horizon.add("round", "#376456", x, 0, z, 27, h, 27, 0.1, i, 0.12);
+  for (let i = 0; i < 82; i++) {
+    const a = i * 2.4,
+      x = 20 + Math.cos(a) * 195,
+      z = Math.sin(a) * 185,
+      h = 20 + hash(i, "h") * 52;
+    horizon.add("round", "#376456", x, 0, z, 30, h, 30, 0.1, i, 0.12);
   }
   horizon.flush();
   scene.add(horizon.root);
@@ -476,7 +515,7 @@ transformed.y -= power * sway * 0.016 * abs(sin(gust));`,
     for (const { b, f, x, z } of chunks.values()) {
       const d = Math.hypot(camera.position.x - x, camera.position.z - z);
       f.root.visible = d < (compact ? 25 : 49) && camera.position.y < 55;
-      b.root.visible = d < (compact ? 51 : 93) + camera.position.y;
+      b.root.visible = d < (compact ? 72 : 145) + camera.position.y * 1.65;
     }
   };
 }
@@ -487,7 +526,7 @@ export function water(scene: T.Scene) {
     sky: { value: new T.Color() },
   };
   const surface = new T.Mesh(
-    new T.PlaneGeometry(262, 262),
+    new T.PlaneGeometry(340, 300),
     new T.ShaderMaterial({
       transparent: true,
       uniforms: uni,
@@ -503,6 +542,7 @@ export function water(scene: T.Scene) {
     }),
   );
   surface.rotation.x = -PI / 2;
+  surface.position.x = 20;
   scene.add(surface);
   const spray = new Batch(new T.MeshBasicMaterial());
   scene.add(spray.root);

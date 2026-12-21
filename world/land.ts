@@ -12,6 +12,38 @@ export function hash(...s: (number | string)[]) {
   return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
 }
 export const limit = 110;
+export const villageCenter = p(84, 34);
+export const villageRadius = 21;
+export const villagePlateau = 5.4;
+export const townCenter = p(126, 34);
+export const townPlateau = 5.0;
+
+/** Shortest distance from point (x, z) to line segment a-b. */
+export function segmentDist(x: number, z: number, a: Point, b: Point) {
+  const dx = b.x - a.x,
+    dz = b.z - a.z,
+    len2 = dx * dx + dz * dz;
+  if (!len2) return Math.hypot(x - a.x, z - a.z);
+  const t = clamp(((x - a.x) * dx + (z - a.z) * dz) / len2);
+  return Math.hypot(x - (a.x + dx * t), z - (a.z + dz * t));
+}
+
+/** Distance from the village dirt paths linking Salt Lick, the village square, and Eastern Trail. */
+export function villagePathDist(x: number, z: number) {
+  return Math.min(
+    segmentDist(x, z, p(46, 25), p(68, 31)),
+    segmentDist(x, z, p(68, 31), villageCenter),
+    segmentDist(x, z, villageCenter, p(84, 61)),
+    segmentDist(x, z, villageCenter, p(88, 25)),
+    segmentDist(x, z, villageCenter, p(95, 36)),
+    segmentDist(x, z, villageCenter, p(74, 40)),
+  );
+}
+
+/** Distance from the future eastern road stub toward the surveyed Town clearing. */
+export function townRoadDist(x: number, z: number) {
+  return segmentDist(x, z, p(97, 36), townCenter);
+}
 export const river = (x: number) =>
   -3 + 4 * Math.sin(x * 0.089) + 2 * Math.sin(x * 0.16);
 export const stream = (z: number) => -10 + 2 * Math.sin((z + 14) * 0.13);
@@ -31,15 +63,27 @@ export function ground(x: number, z: number) {
     4 +
     2.2 * Math.sin(x * 0.13) * Math.cos(z * 0.11) +
     2 * Math.sin(z * 0.071 + x * 0.055);
-  return (
+  const raw =
     clamp(d / 6) *
       (0.72 +
         0.25 * Math.sin(x * 0.32 + z * 0.18) +
         0.21 * Math.cos(0.4 * z) +
         h * h * hills) +
     Math.min(d * 0.35, 0.22) +
-    clamp((-14 - z) / 2) * 7 * clamp((13 - Math.abs(x + 10)) / 5)
-  );
+    clamp((-14 - z) / 2) * 7 * clamp((13 - Math.abs(x + 10)) / 5);
+  const vr = Math.hypot(x - villageCenter.x, z - villageCenter.z);
+  if (vr < 25) {
+    const k = clamp((25 - vr) / 9);
+    const smooth = k * k * (3 - 2 * k);
+    return raw + (villagePlateau - raw) * smooth;
+  }
+  const tr = Math.hypot(x - townCenter.x, z - townCenter.z);
+  if (tr < 24) {
+    const k = clamp((24 - tr) / 9);
+    const smooth = k * k * (3 - 2 * k);
+    return raw + (townPlateau - raw) * smooth;
+  }
+  return raw;
 }
 export const landmarks = [
   ["Sunleaf Hollow", 0, 10],
@@ -79,7 +123,11 @@ for (let i = 0; i < 2800; i++) {
     Math.hypot(x, z - 9) < 8 ||
     (z > -13 && z < 9 && x > -14 && x < 16) ||
     Math.hypot(x - 46, z - 25) < 12 ||
-    Math.hypot(x + 11, z + 14) < 6
+    Math.hypot(x + 11, z + 14) < 6 ||
+    Math.hypot(x - villageCenter.x, z - villageCenter.z) < 22 ||
+    Math.hypot(x - townCenter.x, z - townCenter.z) < 22 ||
+    villagePathDist(x, z) < 1.9 ||
+    townRoadDist(x, z) < 1.9
   )
     continue;
   trees.push({

@@ -2,6 +2,7 @@ import { hour, type World, type Entry } from "./world/sim";
 import { place } from "./world/land";
 import { weatherNames } from "./world/species";
 import { foxMood } from "./world/actions";
+import { humanMood } from "./world/human";
 import { energyWord, moodWord } from "./world/feelings";
 export function check(raw: string) {
   const s = raw
@@ -36,6 +37,7 @@ export class Voice {
     expires: number;
     index: number;
     worldTime: number;
+    human?: boolean;
   };
   constructor(
     public replace: (e: Entry, line: string) => void,
@@ -48,13 +50,19 @@ export class Voice {
       (!this.env.OPENCODE_API_KEY && !this.env.GROQ_API_KEY)
     )
       return;
-    const a = w.animals.find((a) => a.id === e.id)!;
-    const priority =
-      w.fox === e.id
+    const a = w.animals.find((a) => a.id === e.id);
+    const h = a ? undefined : w.humans.find((hm) => hm.id === e.id);
+    if (!a && !h) return;
+    const entity = a ?? h!;
+    const priority = a
+      ? w.fox === e.id
         ? 3
         : ["Fleeing", "Hunting", "Nursing", "Caching"].includes(a.act)
           ? 2
-          : 1;
+          : 1
+      : ["Fleeing", "Defending", "Building", "Hunting"].includes(entity.act)
+        ? 2
+        : 1;
     if (
       priority === 1 ||
       (this.pending &&
@@ -62,29 +70,30 @@ export class Voice {
         this.pending.expires > w.time)
     )
       return;
-    const mood = foxMood(w, a);
+    const mood = a ? foxMood(w, a) : humanMood(w, h!);
     this.pending = {
       e,
       priority,
       index: 0,
       expires: w.time + 48,
       worldTime: w.time,
+      human: !a,
       context: [
-        a.kind,
-        a.doing || a.act,
-        place(a),
+        a ? a.kind : `Human (${h!.role})`,
+        entity.doing || entity.act,
+        a ? place(a) : h!.here,
         Math.floor(hour(w)) + "h",
         weatherNames[w.weather],
-        "Belly " + Math.round(a.food),
-        "Rest " + Math.round(a.energy),
-        "Social " + Math.round(a.social),
-        "Curiosity " + Math.round(a.wonder),
-        "Comfort " + Math.round(a.comfort),
+        "Belly " + Math.round(entity.food),
+        "Rest " + Math.round(entity.energy),
+        "Social " + Math.round(entity.social),
+        "Curiosity " + Math.round(entity.wonder),
+        "Comfort " + Math.round(entity.comfort),
         "Mood " + moodWord(mood) + " " + Math.round(mood * 100) + "%",
-        "Feeling " + energyWord(a.energy, w.origin + w.time),
-        "Safety " + Math.round(a.safety),
-        ...(a.refusal ? ["Last refused: " + a.refusal] : []),
-        ...a.memory.slice(0, 1),
+        "Feeling " + energyWord(entity.energy, w.origin + w.time),
+        "Safety " + Math.round(entity.safety),
+        ...(entity.refusal ? ["Last refused: " + entity.refusal] : []),
+        ...entity.memory.slice(0, 1),
       ].join(", "),
     };
   }
@@ -105,8 +114,9 @@ export class Voice {
     const messages = [
       {
         role: "system",
-        content:
-          "Think as this wild animal in first person. Give one plain sensory sentence under sixteen words. No quotes, emoji, technology or explanations.",
+        content: job.human
+          ? "Think as this villager in first person. Give one plain sensory sentence under sixteen words. No quotes, emoji, technology or explanations."
+          : "Think as this wild animal in first person. Give one plain sensory sentence under sixteen words. No quotes, emoji, technology or explanations.",
       },
       { role: "user", content: job.context },
     ];

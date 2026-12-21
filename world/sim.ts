@@ -31,6 +31,24 @@ import { foxDecide, foxDrift, foxMood, type Plan } from "./actions";
 import { moon, part, sleepTime, tide } from "./cycle";
 import { energyWord, moodWord } from "./feelings";
 import { nearestPlaceId, type LandmarkKey, type PlaceId } from "./places";
+import {
+  createVillage,
+  inVillage,
+  isGuarded,
+  villageEnvTick,
+  villagePlaces,
+  villageStockCaps,
+  type VillageState,
+} from "./village";
+import {
+  createHumans,
+  dieHuman,
+  humanDecide,
+  humanMood,
+  humanPopulation,
+  humanSettle,
+  type Human,
+} from "./human";
 export type Animal = Point & {
   id: number;
   name: string;
@@ -102,13 +120,15 @@ type Food = Point & {
   expires?: number;
 };
 export type World = {
-  version: 1;
+  version: 1 | 2;
   seed: string;
   time: number;
   origin: number;
   nextId: number;
   fox: number;
   animals: Animal[];
+  humans: Human[];
+  village: VillageState;
   food: Food[];
   weather: number;
   season: number;
@@ -240,7 +260,7 @@ function seedBamboo(w: World) {
 export function create(seed: string, origin: number) {
   const w: World = {
     seed,
-    version: 1,
+    version: 2,
     origin,
     time: 0,
     nextId: 1,
@@ -248,6 +268,8 @@ export function create(seed: string, origin: number) {
     season: 0,
     weather: 0,
     animals: [],
+    humans: [],
+    village: createVillage(seed),
     events: [],
     level: 0,
     food: [],
@@ -284,6 +306,7 @@ export function create(seed: string, origin: number) {
     w.food.push({ ...spot(pt), type, ready: 0 });
   }
   seedBamboo(w);
+  createHumans(w);
   climate(w);
   return w;
 }
@@ -407,6 +430,7 @@ export function population(w: World) {
     }
   }
   successor(w);
+  humanPopulation(w);
 }
 const live = (a: Animal) => a.dead === undefined;
 function dream(w: World, a: Animal) {
@@ -622,7 +646,7 @@ function settle(w: World) {
       }
   }
 }
-function decide(w: World, a: Animal, near: Animal[]) {
+function decide(w: World, a: Animal, near: Animal[], nearHumans: Human[] = []) {
   const s = kinds[a.kind],
     h = hour(w),
     night = h < 5.5 || h > 18.75,
@@ -704,6 +728,77 @@ function decide(w: World, a: Animal, near: Animal[]) {
       )
         return;
     }
+  }
+  const humanThreat = nearHumans.length
+    ? nearest(
+        a,
+        nearHumans.filter(
+          (hm) =>
+            hm.dead === undefined &&
+            hm.act !== "Sleeping" &&
+            (a.id === w.fox
+              ? (hm.act === "Hunting" || hm.act === "Chopping") && dist(a, hm) < 5
+              : ["Deer", "Hare", "Peafowl", "Squirrel", "Langur", "Macaque"].includes(a.kind) ||
+                ((a.kind === "Tiger" || a.kind === "Leopard") &&
+                  inVillage(a, 4) &&
+                  isGuarded(w.village, w.time))),
+        ),
+        9,
+      )
+    : undefined;
+  if (humanThreat && a.act !== "Fleeing") {
+    a.avoid = spot(humanThreat);
+    a.safety = 22;
+    for (let j = 0; j < 6; j++) {
+      const angle =
+        Math.atan2(a.z - humanThreat.z, a.x - humanThreat.x) + (j % 2 ? 1 : -1) * j * 0.45;
+      if (
+        act(
+          w,
+          a,
+          "Fleeing",
+          6,
+          p(a.x + Math.cos(angle) * 13, a.z + Math.sin(angle) * 13),
+        )
+      )
+        return;
+    }
+  }
+  if (
+    (a.kind === "Tiger" || a.kind === "Leopard") &&
+    a.food < 50 &&
+    !isGuarded(w.village, w.time)
+  ) {
+    const lone = nearest(
+      a,
+      nearHumans.filter(
+        (hm) => hm.dead === undefined && !inVillage(hm, 2) && dist(a, hm) < 2.2,
+      ),
+      2.2,
+    );
+    if (lone && hash(w.seed, a.id, w.time, lone.id) < 0.25) {
+      lone.health = Math.max(0, lone.health - 22);
+      lone.safety = 8;
+      note(w, a, `Confronted ${lone.name} outside ${w.village.name}.`);
+      if (lone.health === 0) dieHuman(w, lone, `Hunted by ${a.name}`);
+      act(w, a, "Resting", 60);
+      return;
+    }
+  }
+  if (
+    (a.kind === "Boar" || a.kind === "Macaque") &&
+    a.food < 46 &&
+    !isGuarded(w.village, w.time) &&
+    dist(a, villagePlaces.garden.at) < 22 &&
+    w.village.stock.food >= 2 &&
+    hash(w.seed, a.id, w.time, "raid") < 0.35
+  ) {
+    w.village.stock.food = Math.max(0, w.village.stock.food - 2);
+    w.village.lastRaid = w.time;
+    a.food = clamp(a.food + 28, 0, 100);
+    note(w, a, `Raided Edge Gardens in ${w.village.name}.`);
+    act(w, a, "Foraging", 20);
+    return;
   }
   if (foxMind) {
     foxDecide(w, a, dt);
@@ -959,13 +1054,15 @@ const cell = (a: Point) => Math.floor(a.x / 20) + Math.floor(a.z / 20) * 32;
 export function tick(w: World) {
   w.time++;
   if (w.time % 5 === 0) climate(w);
-  if (w.time % 60 === 0)
+  if (w.time % 60 === 0) {
     w.level = clamp(
       w.level +
         (w.weather === 4 ? 0.009 : w.weather === 3 ? 0.005 : -0.0006),
       -0.12,
       0.28,
     );
+    villageEnvTick(w.village, w.weather, w.season, w.time);
+  }
   if ((w.time + w.origin) % day === 0) population(w);
   const cells = new Map<number, Animal[]>();
   for (const a of w.animals)
@@ -974,18 +1071,46 @@ export function tick(w: World) {
       if (!cells.has(k)) cells.set(k, []);
       cells.get(k)!.push(a);
     }
+  const humanCells = new Map<number, Human[]>();
+  for (const h of w.humans)
+    if (h.dead === undefined) {
+      const k = cell(h);
+      if (!humanCells.has(k)) humanCells.set(k, []);
+      humanCells.get(k)!.push(h);
+    }
   for (const a of w.animals)
     if (live(a) && w.time >= a.next) {
       const near: Animal[] = [],
+        nearHumans: Human[] = [],
         key = cell(a);
       for (let i = -1; i <= 1; i++)
         for (let j = -1; j <= 1; j++) {
           const c = cells.get(key + i + j * 32);
           if (c) near.push(...c);
+          const hc = humanCells.get(key + i + j * 32);
+          if (hc) nearHumans.push(...hc);
         }
-      decide(w, a, near);
+      decide(w, a, near, nearHumans);
+    }
+  for (const h of w.humans)
+    if (h.dead === undefined && w.time >= h.next) {
+      const nearAnimals: Animal[] = [],
+        nearHumans: Human[] = [],
+        key = cell(h);
+      for (let i = -1; i <= 1; i++)
+        for (let j = -1; j <= 1; j++) {
+          const c = cells.get(key + i + j * 32);
+          if (c) nearAnimals.push(...c);
+          const hc = humanCells.get(key + i + j * 32);
+          if (hc) nearHumans.push(...hc);
+        }
+      humanDecide(w, h, w.time - h.last, nearAnimals, nearHumans, (prey, reason) =>
+        die(w, prey, reason),
+      );
+      h.last = w.time;
     }
   settle(w);
+  humanSettle(w);
 }
 export function snapshot(w: World) {
   const clock = w.origin + w.time;
@@ -1030,6 +1155,8 @@ export function snapshot(w: World) {
         } = animal;
         return {
           ...a,
+          x: a.x || 0,
+          z: a.z || 0,
           moving: path.length > 0,
           needs: {
             Belly: Math.round(a.food),
@@ -1043,6 +1170,54 @@ export function snapshot(w: World) {
           energyWord: energyWord(a.energy, clock),
         };
       }),
+    humans: w.humans
+      .filter((h) => h.dead === undefined)
+      .map((human) => {
+        const mood = humanMood(w, human);
+        const {
+          path,
+          lastDream,
+          lastBirth,
+          last,
+          next,
+          turn,
+          plan,
+          cool,
+          recent,
+          moodLift,
+          moodLiftAt,
+          refusal,
+          refusalAt,
+          lastResult,
+          ...h
+        } = human;
+        return {
+          ...h,
+          x: h.x || 0,
+          z: h.z || 0,
+          moving: path.length > 0,
+          needs: {
+            Belly: Math.round(h.food),
+            Rest: Math.round(h.energy),
+            Social: Math.round(h.social),
+            Curiosity: Math.round(h.wonder),
+            Comfort: Math.round(h.comfort),
+          },
+          mood: Math.round(mood * 100) / 100,
+          moodWord: moodWord(mood),
+          energyWord: energyWord(h.energy, clock),
+        };
+      }),
+    village: {
+      name: w.village.name,
+      center: w.village.center,
+      population: w.humans.filter((h) => h.dead === undefined).length,
+      stock: { ...w.village.stock },
+      caps: villageStockCaps(w.village),
+      buildings: w.village.buildings.map((b) => ({ ...b })),
+      nodes: w.village.nodes.map((n) => ({ ...n })),
+      guarded: isGuarded(w.village, w.time),
+    },
     fruit: w.food
       .filter((f) => f.type === "fruit" && f.ready <= w.time)
       .map(spot),
@@ -1050,6 +1225,7 @@ export function snapshot(w: World) {
 }
 export type Snapshot = ReturnType<typeof snapshot>;
 export type Visible = Snapshot["animals"][number];
+export type VisibleHuman = Snapshot["humans"][number];
 
 /** Fill the fox-layer fields on animals from a save written before the mind existed. */
 export function hydrate(w: World) {
@@ -1075,5 +1251,22 @@ export function hydrate(w: World) {
     if (typeof a.foundDay !== "number") a.foundDay = -1;
     if (typeof a.speed !== "number") a.speed = 0;
   }
+  if (!w.village || !Array.isArray(w.village.buildings)) {
+    w.village = createVillage(w.seed);
+  }
+  if (!Array.isArray(w.humans)) {
+    w.humans = [];
+    createHumans(w);
+  }
+  for (const h of w.humans) {
+    if (!h.cool || typeof h.cool !== "object") h.cool = {};
+    if (!Array.isArray(h.recent)) h.recent = [];
+    if (!Array.isArray(h.memory)) h.memory = [];
+    if (!Array.isArray(h.parents)) h.parents = [];
+    if (!Array.isArray(h.path)) h.path = [];
+    if (h.plan === undefined) h.plan = null;
+    if (h.carrying === undefined) h.carrying = null;
+  }
+  w.version = 2;
   return w;
 }

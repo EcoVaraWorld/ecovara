@@ -1,0 +1,1364 @@
+import {
+  allowed,
+  clamp,
+  dist,
+  hash,
+  nearest,
+  p,
+  place,
+  route,
+  shore,
+  banks,
+  type Point,
+} from "./land";
+import { day, kinds, year } from "./species";
+import { moodValue, moodWord, energyWord, type Need } from "./feelings";
+import {
+  addVillageStock,
+  buildingById,
+  builtHuts,
+  inVillage,
+  isGuarded,
+  nearestVillagePlaceId,
+  villagePlaces,
+  villageStockCaps,
+  type ResourceKind,
+  type VillagePlaceId,
+  type VillageState,
+} from "./village";
+import type { Outcome } from "./actions";
+import type { Animal, Entry, World } from "./sim";
+
+export type HumanRole =
+  | "watcher"
+  | "forager"
+  | "woodcutter"
+  | "herbalist"
+  | "builder"
+  | "hunter";
+
+export type HumanAction =
+  | "Resting"
+  | "Sleeping"
+  | "Eating"
+  | "Drinking"
+  | "Foraging"
+  | "Chopping"
+  | "Quarrying"
+  | "Tending"
+  | "Building"
+  | "Carrying"
+  | "Guarding"
+  | "Hunting"
+  | "Fleeing"
+  | "Defending"
+  | "Socializing"
+  | "Exploring"
+  | "Healing";
+
+export type CarryLoad = {
+  kind: "food" | "wood" | "stone" | "water" | "herbs";
+  amount: number;
+};
+
+export type HumanPlan = {
+  action:
+    | "go_to"
+    | "eat"
+    | "drink"
+    | "gather"
+    | "store"
+    | "build"
+    | "guard"
+    | "socialize"
+    | "heal"
+    | "hunt"
+    | "sleep"
+    | "wait";
+  phase: "walk" | "do";
+  place?: VillagePlaceId | "hut";
+  buildingId?: string;
+  nodeId?: string;
+  resource?: ResourceKind;
+  target?: number;
+  until: number;
+  text?: string;
+};
+
+export type HumanCommand =
+  | { action: "go_to"; place: VillagePlaceId | "hut" }
+  | { action: "eat" }
+  | { action: "drink" }
+  | { action: "gather"; kind: ResourceKind }
+  | { action: "store" }
+  | { action: "build"; buildingId?: string }
+  | { action: "guard" }
+  | { action: "socialize" }
+  | { action: "heal" }
+  | { action: "say"; text: string }
+  | { action: "wait"; minutes: number };
+
+export type Human = Point & {
+  id: number;
+  name: string;
+  role: HumanRole;
+  female: boolean;
+  born: number;
+  life: number;
+  parents: number[];
+  partner?: number;
+  household: number;
+  homeHut: string;
+  dead?: number;
+  cause?: string;
+  home: Point;
+  food: number;
+  water: number;
+  energy: number;
+  safety: number;
+  health: number;
+  social: number;
+  wonder: number;
+  comfort: number;
+  bold: number;
+  curiosity: number;
+  act: HumanAction;
+  doing: string;
+  here: string;
+  until: number;
+  next: number;
+  last: number;
+  angle: number;
+  path: Point[];
+  speed: number;
+  target?: number;
+  turn: number;
+  memory: string[];
+  lastDream: number;
+  lastBirth: number;
+  thought?: string;
+  thoughtAt?: number;
+  alarm: number;
+  sick: number;
+  carrying: CarryLoad | null;
+  plan: HumanPlan | null;
+  cool: Record<string, number>;
+  recent: string[];
+  moodLift: number;
+  moodLiftAt: number;
+  refusal: string;
+  refusalAt: number;
+  lastResult: string;
+};
+
+const humanNames =
+  "Arjun Meera Kabir Tara Rohan Anya Dev Kiran Leela Vikram Sita Nayan Diya Pranav Noor Rhea Om Maya Ravi Kavya".split(
+    " ",
+  );
+
+const roles: HumanRole[] = [
+  "watcher",
+  "forager",
+  "woodcutter",
+  "herbalist",
+  "builder",
+  "hunter",
+];
+
+const LIFT = 0.07;
+const FADE = 1200;
+const BELLY = 100 / (8 * 3600);
+const REST = 100 / (18 * 3600);
+const SOCIAL = 100 / (9 * 3600);
+const WONDER = 100 / (7 * 3600);
+const COMFORT = 100 / (10 * 3600);
+
+const hourOf = (w: World) => (((w.origin + w.time) % day) + day) % day / 3600;
+const liveHuman = (h: Human) => h.dead === undefined;
+
+const humanThoughts: Record<HumanAction, string[]> = {
+  Resting: ["A quiet breath by the timber walls.", "The jungle hums just beyond the gate."],
+  Sleeping: [],
+  Eating: ["Warm food tastes better after a long walk.", "Enough to keep going today."],
+  Drinking: ["Cool well water straight from the stone.", "Clear water from deep ground."],
+  Foraging: ["These herbs grow thick along the edge.", "Fresh berries near the shade."],
+  Chopping: ["Clean timber for the yard.", "One more bundle before dusk."],
+  Quarrying: ["Good solid stone from the ridge.", "Heavy work, steady hands."],
+  Tending: ["The garden beds needed water.", "New shoots coming up along the fence."],
+  Building: ["Peg by peg, the frame is rising.", "Tightening the beams before the next rain."],
+  Carrying: ["Straight back to the granary.", "Every load counts for Timberedge."],
+  Guarding: ["Eyes on the western track.", "Something stirred beyond Salt Lick."],
+  Hunting: ["Quiet steps along the animal trail.", "Tracks in the damp soil."],
+  Fleeing: ["Back behind the gate!", "Too dangerous out here alone."],
+  Defending: ["Stay back from the clearing!", "Keep the fire bright and hold the line."],
+  Socializing: ["Good company round the square.", "Stories travel faster by the fire."],
+  Exploring: ["Checking the edge of the trees.", "See what changed along the path."],
+  Healing: ["Bitter leaves, steady warmth.", "Rest and herbs will mend this."],
+};
+
+export function humanNote(
+  w: World,
+  h: Human,
+  text: string,
+  type: Entry["type"] = "event",
+) {
+  w.events.push({ id: h.id, text, at: w.time, type, key: String(++w.serial) });
+}
+
+export function humanAgeYears(h: Human, time: number) {
+  return Math.max(0, Math.floor(((h.dead ?? time) - h.born) / year));
+}
+
+export function humanYoung(h: Human, time: number) {
+  return time - h.born < 14 * year;
+}
+
+export function humanLiftNow(w: World, h: Human) {
+  const age = Math.max(0, w.time - h.moodLiftAt);
+  return h.moodLift * Math.max(0, 1 - age / FADE);
+}
+
+function addMood(w: World, h: Human, delta: number) {
+  h.moodLift = clamp(humanLiftNow(w, h) + delta, -1, 1);
+  h.moodLiftAt = w.time;
+}
+
+export function humanMood(w: World, h: Human) {
+  return clamp(moodValue(h) + humanLiftNow(w, h), -1, 1);
+}
+
+const needField: Record<Need, "food" | "energy" | "social" | "wonder" | "comfort"> = {
+  Belly: "food",
+  Rest: "energy",
+  Social: "social",
+  Curiosity: "wonder",
+  Comfort: "comfort",
+};
+
+function gainNeed(h: Human, need: Need, amount: number) {
+  const key = needField[need];
+  const before = h[key];
+  h[key] = clamp(before + amount, 0, 100);
+  return before < 42 && amount >= 8;
+}
+
+function remember(h: Human, key: string) {
+  h.recent.push(key);
+  if (h.recent.length > 6) h.recent.shift();
+}
+
+function recently(h: Human, key: string) {
+  let n = 0;
+  for (const k of h.recent) if (k === key) n++;
+  return n;
+}
+
+function cooled(h: Human, key: string, w: World) {
+  return (h.cool[key] ?? 0) > w.time;
+}
+
+function restFor(h: Human, key: string, w: World, seconds: number) {
+  h.cool[key] = w.time + seconds;
+}
+
+function refuseHuman(w: World, h: Human, reason: string, diary: string): Outcome {
+  h.refusal = reason;
+  h.refusalAt = w.time;
+  h.lastResult = "refused";
+  humanNote(w, h, diary, "event");
+  addMood(w, h, -7 * LIFT);
+  return { ok: false, reason };
+}
+
+function hutPoint(v: VillageState, homeHut: string) {
+  return buildingById(v, homeHut)?.at ?? v.center;
+}
+
+function hearthBenchSpot(h: Human) {
+  const sq = villagePlaces.square.at;
+  const ang = ((h.id % 4) * Math.PI) / 2 + 0.45;
+  return p(sq.x + Math.cos(ang) * 2.55, sq.z + Math.sin(ang) * 2.55);
+}
+
+function placeLabelForHuman(w: World, h: Human) {
+  if (inVillage(h, 4)) return villagePlaces[nearestVillagePlaceId(h)].name;
+  return place(h);
+}
+
+function sayThought(w: World, h: Human, action: HumanAction) {
+  const pool = humanThoughts[action];
+  if (!pool.length) return;
+  if (hash(w.seed, h.id, h.turn, action) >= 0.28) return;
+  const line = pool[Math.floor(hash(w.seed, h.turn, h.id) * pool.length)];
+  h.thought = line;
+  h.thoughtAt = w.time;
+  humanNote(w, h, line, "thought");
+}
+
+function spawnHuman(
+  w: World,
+  opts: {
+    name?: string;
+    role: HumanRole;
+    female: boolean;
+    ageYears: number;
+    homeHut: string;
+    household: number;
+    parents?: number[];
+    partner?: number;
+    at: Point;
+    founder?: boolean;
+  },
+) {
+  const id = w.nextId++;
+  const u = (tag: string) => hash(w.seed, id, tag);
+  const name =
+    opts.name ??
+    humanNames[(id - 1) % humanNames.length] +
+      (id > 210 ? " " + Math.ceil((id - 189) / humanNames.length) : "");
+  const home = p(opts.at.x, opts.at.z);
+  const h: Human = {
+    id,
+    name,
+    role: opts.role,
+    female: opts.female,
+    born: w.time - Math.floor(opts.ageYears * year),
+    life: Math.floor((64 + 18 * u("life")) * year),
+    parents: opts.parents ?? [],
+    ...(opts.partner !== undefined ? { partner: opts.partner } : {}),
+    household: opts.household,
+    homeHut: opts.homeHut,
+    x: home.x,
+    z: home.z,
+    home,
+    food: 68 + u("food") * 26,
+    water: 70 + u("water") * 24,
+    energy: 72 + u("energy") * 24,
+    safety: 95,
+    health: 100,
+    social: 76,
+    wonder: 74,
+    comfort: 78,
+    bold:
+      opts.role === "watcher" || opts.role === "hunter"
+        ? 0.65 + u("bold") * 0.25
+        : 0.35 + u("bold") * 0.45,
+    curiosity: 0.35 + u("cur") * 0.55,
+    act: "Resting",
+    doing: "Settling in Timberedge",
+    here: villagePlaces[nearestVillagePlaceId(home)].name,
+    until: w.time + 5,
+    next: w.time + 1 + Math.floor(u("tick") * 6),
+    last: w.time,
+    angle: u("rot") * Math.PI * 2,
+    path: [],
+    speed: 0,
+    turn: 0,
+    memory: [],
+    lastDream: -1,
+    lastBirth: -year,
+    alarm: 0,
+    sick: 0,
+    carrying: null,
+    plan: null,
+    cool: {},
+    recent: [],
+    moodLift: 0,
+    moodLiftAt: 0,
+    refusal: "",
+    refusalAt: 0,
+    lastResult: "",
+  };
+  w.humans.push(h);
+  humanNote(
+    w,
+    h,
+    opts.founder
+      ? `${h.name} settled in ${w.village.name} as a ${h.role}.`
+      : `${h.name} was born in ${w.village.name}.`,
+  );
+  return h;
+}
+
+export function createHumans(w: World) {
+  const founders: {
+    name: string;
+    role: HumanRole;
+    female: boolean;
+    ageYears: number;
+    homeHut: string;
+    household: number;
+    at: Point;
+    parents?: number[];
+  }[] = [
+    { name: "Arjun", role: "watcher", female: false, ageYears: 34, homeHut: "hut-1", household: 1, at: p(69, 31) },
+    { name: "Meera", role: "forager", female: true, ageYears: 31, homeHut: "hut-1", household: 1, at: p(82, 24) },
+    { name: "Kabir", role: "woodcutter", female: false, ageYears: 29, homeHut: "hut-2", household: 2, at: p(75, 39) },
+    { name: "Tara", role: "herbalist", female: true, ageYears: 27, homeHut: "hut-2", household: 2, at: p(93, 35) },
+    { name: "Dev", role: "builder", female: false, ageYears: 38, homeHut: "hut-3", household: 3, at: p(78, 45) },
+    { name: "Anya", role: "hunter", female: true, ageYears: 26, homeHut: "hut-3", household: 3, at: p(85, 33) },
+    { name: "Rohan", role: "forager", female: false, ageYears: 10, homeHut: "hut-1", household: 1, at: p(84, 35) },
+    { name: "Kiran", role: "woodcutter", female: false, ageYears: 23, homeHut: "hut-3", household: 3, at: p(88, 27) },
+  ];
+  const made = founders.map((f) => spawnHuman(w, { ...f, founder: true }));
+  made[0].partner = made[1].id;
+  made[1].partner = made[0].id;
+  made[2].partner = made[3].id;
+  made[3].partner = made[2].id;
+  made[6].parents = [made[0].id, made[1].id];
+  return made;
+}
+
+export function dieHuman(w: World, h: Human, reason: string) {
+  if (h.dead !== undefined) return;
+  h.dead = w.time;
+  h.cause = reason;
+  h.health = 0;
+  h.path = [];
+  h.plan = null;
+  h.carrying = null;
+  humanNote(w, h, `${h.name} died near ${placeLabelForHuman(w, h)} · ${reason}.`);
+}
+
+function startHumanWalk(
+  w: World,
+  h: Human,
+  planAction: HumanPlan["action"],
+  dest: Point,
+  act: HumanAction,
+  doing: string,
+  extra: Partial<HumanPlan> = {},
+) {
+  const path = route({ x: h.x, z: h.z }, dest, "land");
+  if (!path.length) return false;
+  h.plan = {
+    ...extra,
+    action: planAction,
+    phase: "walk",
+    until: w.time + 99999,
+  };
+  h.act = act;
+  h.path = path;
+  h.speed = 1.25 * (h.health < 45 ? 0.65 : 1) * (h.carrying ? 0.88 : 1);
+  h.doing = doing;
+  h.until = w.time + 99999;
+  h.next = w.time + 1;
+  sayThought(w, h, act);
+  return true;
+}
+
+function startHumanDo(
+  w: World,
+  h: Human,
+  planAction: HumanPlan["action"],
+  seconds: number,
+  act: HumanAction,
+  doing: string,
+  extra: Partial<HumanPlan> = {},
+) {
+  h.plan = {
+    ...extra,
+    action: planAction,
+    phase: "do",
+    until: w.time + seconds,
+  };
+  h.path = [];
+  h.speed = 0;
+  h.act = act;
+  h.doing = doing;
+  h.until = w.time + seconds;
+  h.next = Math.max(w.time + 1, Math.min(h.plan.until, w.time + 10));
+  sayThought(w, h, act);
+}
+
+/** Explicit human action layer mirroring world/actions.ts: either starts or refuses with a reason. */
+export function applyHumanAction(
+  w: World,
+  h: Human,
+  req: HumanCommand,
+): Outcome {
+  if (h.dead !== undefined) return { ok: false, reason: `${h.name} is gone.` };
+
+  if (req.action === "say") {
+    const text = String(req.text ?? "").trim();
+    if (!text || text.length > 140)
+      return refuseHuman(
+        w,
+        h,
+        "A thing said has to be at most 140 characters and not empty.",
+        `${h.name} started to speak and fell quiet.`,
+      );
+    humanNote(w, h, `${h.name} said "${text.replace(/"/g, "'")}".`);
+    h.lastResult = "said";
+    return { ok: true };
+  }
+
+  if (h.plan) {
+    if (h.plan.action === "sleep")
+      return refuseHuman(
+        w,
+        h,
+        "Already asleep. Let rest finish.",
+        `${h.name} turned in sleep and stayed in bed.`,
+      );
+    if (h.plan.action !== "wait")
+      return refuseHuman(
+        w,
+        h,
+        "Already in the middle of something.",
+        `${h.name} paused mid-task and kept at it.`,
+      );
+    h.plan = null;
+    h.act = "Resting";
+    h.doing = "";
+    h.speed = 0;
+  }
+
+  switch (req.action) {
+    case "go_to": {
+      const target =
+        req.place === "hut"
+          ? hutPoint(w.village, h.homeHut)
+          : req.place === "square"
+            ? hearthBenchSpot(h)
+            : villagePlaces[req.place]?.at;
+      const label =
+        req.place === "hut"
+          ? buildingById(w.village, h.homeHut)?.name ?? "home"
+          : villagePlaces[req.place]?.name;
+      if (!target || !label)
+        return refuseHuman(w, h, "There is no such place in the village.", `${h.name} looked for nowhere and stopped.`);
+      if (dist(h, target) < 2)
+        return refuseHuman(w, h, `Already at ${label}.`, `${h.name} stood at ${label}.`);
+      const key = "go:" + req.place;
+      if (recently(h, key) >= 3)
+        return refuseHuman(
+          w,
+          h,
+          `Visited ${label} three times just lately.`,
+          `${h.name} turned back from ${label}.`,
+        );
+      if (!startHumanWalk(w, h, "go_to", target, "Exploring", `Walking to ${label}`, { place: req.place }))
+        return refuseHuman(w, h, `No clear path to ${label}.`, `${h.name} found the way to ${label} blocked.`);
+      remember(h, key);
+      h.lastResult = "walking";
+      return { ok: true };
+    }
+    case "eat": {
+      if (w.village.stock.food < 2)
+        return refuseHuman(
+          w,
+          h,
+          "The granary has no food left.",
+          `${h.name} checked the Village Granary and found the shelves bare.`,
+        );
+      if (cooled(h, "eat", w))
+        return refuseHuman(w, h, "Ate not long ago.", `${h.name} pushed the bowl aside.`);
+      const at = villagePlaces.granary.at;
+      if (dist(h, at) > 3.5) {
+        if (!startHumanWalk(w, h, "eat", at, "Carrying", "Heading to Village Granary to eat", { place: "granary" }))
+          return refuseHuman(w, h, "Cannot reach Village Granary.", `${h.name} could not reach the granary.`);
+      } else {
+        startHumanDo(w, h, "eat", 90, "Eating", "Eating at Village Granary", { place: "granary" });
+      }
+      remember(h, "eat");
+      h.lastResult = "eating";
+      return { ok: true };
+    }
+    case "drink": {
+      if (cooled(h, "drink", w))
+        return refuseHuman(w, h, "Drank not long ago.", `${h.name} already had water.`);
+      const at = villagePlaces.well.at;
+      if (dist(h, at) > 3.5) {
+        if (!startHumanWalk(w, h, "drink", at, "Exploring", "Walking to Stone Well", { place: "well" }))
+          return refuseHuman(w, h, "Cannot reach Stone Well.", `${h.name} could not reach the well.`);
+      } else {
+        startHumanDo(w, h, "drink", 45, "Drinking", "Drinking at Stone Well", { place: "well" });
+      }
+      remember(h, "drink");
+      h.lastResult = "drinking";
+      return { ok: true };
+    }
+    case "gather": {
+      if (h.carrying)
+        return refuseHuman(
+          w,
+          h,
+          "Hands are full. Store what you are carrying first.",
+          `${h.name} tried to gather ${req.kind} with full hands.`,
+        );
+      const ready = w.village.nodes.filter((n) => n.kind === req.kind && n.amount > 0);
+      const node = nearest(h, ready.map((n) => ({ ...n.at, node: n })))?.node;
+      if (!node)
+        return refuseHuman(
+          w,
+          h,
+          `No ${req.kind} is ready to gather right now.`,
+          `${h.name} looked for ${req.kind} and found none ready.`,
+        );
+      const act: HumanAction =
+        req.kind === "wood"
+          ? "Chopping"
+          : req.kind === "stone"
+            ? "Quarrying"
+            : req.kind === "crops"
+              ? "Tending"
+              : "Foraging";
+      const label =
+        req.kind === "wood"
+          ? "Chopping timber at the forest edge"
+          : req.kind === "stone"
+            ? "Quarrying stone"
+            : req.kind === "crops"
+              ? "Tending Edge Gardens"
+              : "Gathering herbs";
+      if (dist(h, node.at) > 2.5) {
+        if (!startHumanWalk(w, h, "gather", node.at, act, `Walking out for ${req.kind}`, { nodeId: node.id, resource: req.kind }))
+          return refuseHuman(w, h, `Cannot reach that ${req.kind} spot.`, `${h.name} could not reach ${req.kind}.`);
+      } else {
+        startHumanDo(w, h, "gather", 120, act, label, { nodeId: node.id, resource: req.kind });
+      }
+      remember(h, "gather:" + req.kind);
+      h.lastResult = "gathering";
+      return { ok: true };
+    }
+    case "store": {
+      if (!h.carrying)
+        return refuseHuman(
+          w,
+          h,
+          "Nothing in hand to store.",
+          `${h.name} reached the stores empty-handed.`,
+        );
+      const destId: VillagePlaceId =
+        h.carrying.kind === "wood" || h.carrying.kind === "stone" ? "carpentry" : "granary";
+      const dest = villagePlaces[destId];
+      if (dist(h, dest.at) > 3) {
+        if (!startHumanWalk(w, h, "store", dest.at, "Carrying", `Carrying ${h.carrying.kind} to ${dest.name}`, { place: destId }))
+          return refuseHuman(w, h, `Cannot reach ${dest.name}.`, `${h.name} could not reach ${dest.name}.`);
+      } else {
+        startHumanDo(w, h, "store", 25, "Carrying", `Storing ${h.carrying.kind} at ${dest.name}`, { place: destId });
+      }
+      h.lastResult = "storing";
+      return { ok: true };
+    }
+    case "build": {
+      const target =
+        (req.buildingId && buildingById(w.village, req.buildingId)) ||
+        w.village.buildings.find((b) => !b.built) ||
+        w.village.buildings.find((b) => b.hp < 80);
+      if (!target)
+        return refuseHuman(
+          w,
+          h,
+          "Every building in Timberedge is already sound.",
+          `${h.name} checked the village walls and found nothing needing repair.`,
+        );
+      if (w.village.stock.wood < 2 || w.village.stock.stone < 1)
+        return refuseHuman(
+          w,
+          h,
+          "Need at least 2 wood and 1 stone to build or repair.",
+          `${h.name} checked Timber Yard and found too little timber and stone.`,
+        );
+      if (dist(h, target.at) > 3) {
+        if (!startHumanWalk(w, h, "build", target.at, "Building", `Walking to work on ${target.name}`, { buildingId: target.id }))
+          return refuseHuman(w, h, `Cannot reach ${target.name}.`, `${h.name} could not reach ${target.name}.`);
+      } else {
+        startHumanDo(
+          w,
+          h,
+          "build",
+          180,
+          "Building",
+          (target.built ? "Repairing " : "Building ") + target.name,
+          { buildingId: target.id },
+        );
+      }
+      remember(h, "build");
+      h.lastResult = "building";
+      return { ok: true };
+    }
+    case "guard": {
+      if (cooled(h, "guard", w))
+        return refuseHuman(w, h, "Finished a watch not long ago.", `${h.name} stepped back from the gate.`);
+      const at = villagePlaces.watchpost.at;
+      if (dist(h, at) > 3) {
+        if (!startHumanWalk(w, h, "guard", at, "Guarding", "Heading to Forest Gate", { place: "watchpost" }))
+          return refuseHuman(w, h, "Cannot reach Forest Gate.", `${h.name} could not reach Forest Gate.`);
+      } else {
+        startHumanDo(w, h, "guard", 240, "Guarding", "Keeping watch at Forest Gate", { place: "watchpost" });
+      }
+      remember(h, "guard");
+      h.lastResult = "guarding";
+      return { ok: true };
+    }
+    case "socialize": {
+      if (cooled(h, "socialize", w))
+        return refuseHuman(w, h, "Sat by the hearth not long ago.", `${h.name} already shared stories.`);
+      const at = hearthBenchSpot(h);
+      if (dist(h, at) > 2.2) {
+        if (!startHumanWalk(w, h, "socialize", at, "Exploring", "Walking to Hearth Square", { place: "square" }))
+          return refuseHuman(w, h, "Cannot reach Hearth Square.", `${h.name} could not reach Hearth Square.`);
+      } else {
+        startHumanDo(w, h, "socialize", 200, "Socializing", "Talking by Hearth Square", { place: "square" });
+      }
+      remember(h, "socialize");
+      h.lastResult = "socializing";
+      return { ok: true };
+    }
+    case "heal": {
+      if (h.sick <= w.time && h.health >= 92)
+        return refuseHuman(w, h, "Already healthy.", `${h.name} put the herb bundle away.`);
+      if (w.village.stock.herbs < 1)
+        return refuseHuman(w, h, "No herbs left in Village Granary.", `${h.name} found no medicinal herbs in store.`);
+      startHumanDo(w, h, "heal", 90, "Healing", "Preparing an herbal poultice");
+      h.lastResult = "healing";
+      return { ok: true };
+    }
+    case "wait": {
+      const minutes = Math.round(Number(req.minutes));
+      if (!Number.isFinite(minutes) || minutes < 1 || minutes > 15)
+        return refuseHuman(w, h, "Wait must be between 1 and 15 minutes.", `${h.name} could not settle.`);
+      startHumanDo(w, h, "wait", minutes * 60, "Resting", `Resting in ${placeLabelForHuman(w, h)}`);
+      h.lastResult = "waiting";
+      return { ok: true };
+    }
+  }
+}
+
+export function humanDrift(w: World, h: Human, dt: number) {
+  const asleep = h.act === "Sleeping" && !h.path.length;
+  const busy = h.path.length > 0 || ["Chopping", "Quarrying", "Building", "Hunting"].includes(h.act);
+  if (asleep) {
+    h.food = clamp(h.food - dt * BELLY * 0.25, 0, 100);
+    h.water = clamp(h.water - dt / 1600, 0, 100);
+    h.energy = clamp(h.energy + dt * (100 / (6 * 3600)), 0, 100);
+    h.comfort = clamp(h.comfort + dt * (100 / 7200), 0, 100);
+  } else {
+    h.food = clamp(h.food - dt * BELLY, 0, 100);
+    h.water = clamp(h.water - dt / (w.weather === 5 ? 190 : 340), 0, 100);
+    h.energy = clamp(h.energy - dt * REST * (busy ? 2 : 1), 0, 100);
+    h.social = clamp(h.social - dt * SOCIAL, 0, 100);
+    h.wonder = clamp(h.wonder - dt * WONDER, 0, 100);
+    const vp = nearestVillagePlaceId(h);
+    const sheltered =
+      inVillage(h, 2) &&
+      (villagePlaces[vp].shelter || (vp === "square" && dist(h, villagePlaces.square.at) < 5));
+    const weatherMult =
+      w.weather === 1 ? 1.3 : w.weather === 3 || w.weather === 4 ? 2.3 : w.weather === 5 ? 2.5 : 1;
+    h.comfort = clamp(h.comfort - dt * COMFORT * (sheltered ? 0.35 : weatherMult), 0, 100);
+  }
+  h.health = clamp(
+    h.health +
+      dt *
+        (h.food === 0 || h.water === 0
+          ? -1 / 160
+          : h.sick > w.time
+            ? -1 / 2400
+            : 1 / 750),
+    0,
+    100,
+  );
+  h.safety = clamp(h.safety + dt / 5, 0, 100);
+}
+
+function humanDream(w: World, h: Human) {
+  const d = Math.floor((w.origin + w.time) / day);
+  if (h.lastDream === d) return;
+  h.lastDream = d;
+  const hutName = buildingById(w.village, h.homeHut)?.name ?? w.village.name;
+  const text =
+    w.time - w.village.lastRaid < day
+      ? "Heard wild movement near the village edge."
+      : `Rested at ${hutName}.`;
+  if (h.memory[0] !== text) {
+    h.memory = [text, ...h.memory].slice(0, 5);
+    humanNote(w, h, text, "memory");
+  }
+}
+
+function completeHumanPlan(
+  w: World,
+  h: Human,
+  plan: HumanPlan,
+  nearAnimals: Animal[],
+  killAnimal: (a: Animal, reason: string) => void,
+) {
+  const v = w.village;
+  let lifted = false;
+  const boost = (need: Need, amt: number) => {
+    if (gainNeed(h, need, amt)) lifted = true;
+  };
+  switch (plan.action) {
+    case "eat": {
+      if (v.stock.food >= 2) {
+        v.stock.food -= 2;
+        boost("Belly", 54);
+        boost("Comfort", 8);
+        restFor(h, "eat", w, 25 * 60);
+        humanNote(w, h, `${h.name} ate a meal at Village Granary.`);
+      }
+      break;
+    }
+    case "drink": {
+      h.water = 100;
+      boost("Comfort", 10);
+      restFor(h, "drink", w, 15 * 60);
+      humanNote(w, h, `${h.name} drank cool water at Stone Well.`);
+      break;
+    }
+    case "gather": {
+      const node = v.nodes.find((n) => n.id === plan.nodeId);
+      if (node && node.amount > 0) {
+        const take = Math.min(node.amount, node.kind === "crops" ? 2 : 3);
+        node.amount -= take;
+        if (!node.regrowAt) node.regrowAt = w.time + 6 * 3600;
+        const stockKind: CarryLoad["kind"] =
+          node.kind === "crops" ? "food" : node.kind;
+        h.carrying = { kind: stockKind, amount: node.kind === "crops" ? take * 2 : take };
+        boost("Curiosity", 6);
+        humanNote(w, h, `${h.name} gathered ${take} ${node.kind} for ${v.name}.`);
+      }
+      break;
+    }
+    case "store": {
+      if (h.carrying) {
+        addVillageStock(v, h.carrying.kind, h.carrying.amount);
+        const what = h.carrying.kind;
+        const amt = h.carrying.amount;
+        h.carrying = null;
+        boost("Social", 10);
+        humanNote(w, h, `${h.name} stored ${amt} ${what} in ${v.name}.`);
+      }
+      break;
+    }
+    case "build": {
+      const b = plan.buildingId ? buildingById(v, plan.buildingId) : undefined;
+      if (b && v.stock.wood >= 2 && v.stock.stone >= 1) {
+        v.stock.wood -= 2;
+        v.stock.stone -= 1;
+        if (!b.built) {
+          b.progress = Math.min(100, b.progress + 24);
+          b.hp = b.progress;
+          if (b.progress >= 100) {
+            b.built = true;
+            b.shelter = true;
+            humanNote(w, h, `${h.name} finished building ${b.name} in ${v.name}!`);
+            lifted = true;
+          } else {
+            humanNote(w, h, `${h.name} worked on ${b.name} (${Math.round(b.progress)}%).`);
+          }
+        } else {
+          b.hp = Math.min(b.maxHp, b.hp + 26);
+          humanNote(w, h, `${h.name} repaired ${b.name}.`);
+        }
+        boost("Curiosity", 10);
+      }
+      break;
+    }
+    case "guard": {
+      v.lastGuard = w.time;
+      boost("Social", 8);
+      restFor(h, "guard", w, 20 * 60);
+      humanNote(w, h, `${h.name} kept watch at Forest Gate.`);
+      break;
+    }
+    case "socialize": {
+      boost("Social", 28);
+      boost("Comfort", 14);
+      restFor(h, "socialize", w, 30 * 60);
+      humanNote(w, h, `${h.name} shared stories by Hearth Square.`);
+      break;
+    }
+    case "heal": {
+      if (v.stock.herbs >= 1) {
+        v.stock.herbs -= 1;
+        h.sick = 0;
+        h.health = clamp(h.health + 22, 0, 100);
+        boost("Comfort", 16);
+        humanNote(w, h, `${h.name} used village herbs and recovered.`);
+      }
+      break;
+    }
+    case "hunt": {
+      const prey = nearAnimals.find((a) => a.id === plan.target && a.dead === undefined);
+      if (prey && dist(h, prey) < 2.6) {
+        if (hash(w.seed, h.id, h.turn, prey.id) < 0.55 + h.bold * 0.2) {
+          killAnimal(prey, "Hunted by " + h.name);
+          h.carrying = { kind: "food", amount: 8 };
+          humanNote(w, h, `${h.name} hunted a ${prey.kind.toLowerCase()} near ${place(prey)}.`);
+          lifted = true;
+        } else {
+          prey.health = Math.max(1, prey.health - 10);
+          humanNote(w, h, `${prey.kind} slipped away from ${h.name}.`);
+        }
+      }
+      break;
+    }
+    case "sleep": {
+      humanDream(w, h);
+      humanNote(w, h, `${h.name} woke up in ${v.name}.`);
+      break;
+    }
+    case "go_to": {
+      boost("Curiosity", 10);
+      break;
+    }
+    case "wait":
+      break;
+  }
+  if (lifted) addMood(w, h, LIFT);
+  h.plan = null;
+  h.act = "Resting";
+  h.doing = "";
+  h.speed = 0;
+  h.until = w.time;
+  h.next = w.time + 1;
+}
+
+function followHumanPath(h: Human, dt: number) {
+  let step = dt * h.speed;
+  while (h.path.length && step > 0) {
+    const to = h.path[0];
+    const d = dist(h, to);
+    if (d > 0.01) h.angle = Math.atan2(to.x - h.x, to.z - h.z);
+    if (d <= step) {
+      h.x = to.x;
+      h.z = to.z;
+      step -= d;
+      h.path.shift();
+    } else {
+      h.x += ((to.x - h.x) * step) / d;
+      h.z += ((to.z - h.z) * step) / d;
+      break;
+    }
+  }
+}
+
+export function humanDecide(
+  w: World,
+  h: Human,
+  dt: number,
+  nearAnimals: Animal[],
+  nearHumans: Human[],
+  killAnimal: (a: Animal, reason: string) => void,
+) {
+  humanDrift(w, h, dt);
+  if (h.health === 0) {
+    dieHuman(w, h, h.water === 0 ? "Dehydration" : h.food === 0 ? "Hunger" : "Illness");
+    return;
+  }
+
+  h.here = placeLabelForHuman(w, h);
+
+  // Wildlife threats: Tiger, Leopard, or Crocodile approaching humans
+  const threat = nearest(
+    h,
+    nearAnimals.filter(
+      (a) =>
+        a.dead === undefined &&
+        (a.kind === "Tiger" || a.kind === "Leopard" || a.kind === "Crocodile") &&
+        (a.food < 55 || a.act === "Hunting" || dist(a, h) < 7),
+    ),
+    11,
+  );
+  if (threat && h.act !== "Fleeing" && h.act !== "Defending") {
+    h.safety = 22;
+    h.alarm = w.time + 20;
+    w.village.lastRaid = w.time;
+    const defender =
+      !humanYoung(h, w.time) &&
+      h.health > 50 &&
+      (h.role === "watcher" || h.role === "hunter" || h.bold > 0.58);
+    if (defender) {
+      h.plan = null;
+      h.path = [];
+      h.act = "Defending";
+      h.doing = `Warding off ${threat.kind}`;
+      h.angle = Math.atan2(threat.x - h.x, threat.z - h.z);
+      h.until = w.time + 12;
+      h.next = w.time + 2;
+      w.village.lastGuard = w.time;
+      threat.avoid = p(h.x, h.z);
+      threat.alarm = w.time + 18;
+      humanNote(w, h, `${h.name} stood ground against a ${threat.kind.toLowerCase()}!`);
+      sayThought(w, h, "Defending");
+      return;
+    }
+    const homeDest = hutPoint(w.village, h.homeHut);
+    if (
+      startHumanWalk(
+        w,
+        h,
+        "go_to",
+        inVillage(h) ? homeDest : villagePlaces.watchpost.at,
+        "Fleeing",
+        `Fleeing ${threat.kind}`,
+      )
+    ) {
+      h.plan = null;
+      h.until = w.time + 8;
+      humanNote(w, h, `${h.name} fled back toward ${w.village.name} from a ${threat.kind.toLowerCase()}.`);
+      return;
+    }
+  }
+
+  // Boar / Macaque raiding gardens inside the village
+  const raider = nearAnimals.find(
+    (a) =>
+      a.dead === undefined &&
+      (a.kind === "Boar" || a.kind === "Macaque") &&
+      dist(a, villagePlaces.garden.at) < 9,
+  );
+  if (raider && !humanYoung(h, w.time) && (h.role === "watcher" || h.role === "forager") && h.act === "Resting") {
+    raider.avoid = villagePlaces.garden.at;
+    raider.alarm = w.time + 12;
+    w.village.lastGuard = w.time;
+    humanNote(w, h, `${h.name} chased a ${raider.kind.toLowerCase()} out of Edge Gardens.`);
+  }
+
+  // Continue in-progress plan
+  if (h.plan) {
+    const plan = h.plan;
+    if (plan.phase === "walk") {
+      if (plan.action === "hunt" && plan.target !== undefined) {
+        const prey = nearAnimals.find((a) => a.id === plan.target && a.dead === undefined);
+        if (!prey) {
+          h.plan = null;
+          h.path = [];
+          h.act = "Resting";
+          h.doing = "";
+        } else if (dist(h, prey) < 2.4) {
+          h.path = [];
+          completeHumanPlan(w, h, plan, nearAnimals, killAnimal);
+          return;
+        }
+      }
+      if (h.path.length) {
+        followHumanPath(h, dt);
+        h.next = w.time + 1;
+        return;
+      }
+      // Arrived at destination -> transition to "do"
+      if (plan.action === "go_to") {
+        completeHumanPlan(w, h, plan, nearAnimals, killAnimal);
+        return;
+      }
+      const durations: Record<string, [HumanAction, string, number]> = {
+        eat: ["Eating", "Eating at Village Granary", 90],
+        drink: ["Drinking", "Drinking at Stone Well", 45],
+        gather: [
+          plan.resource === "wood"
+            ? "Chopping"
+            : plan.resource === "stone"
+              ? "Quarrying"
+              : plan.resource === "crops"
+                ? "Tending"
+                : "Foraging",
+          plan.resource === "wood"
+            ? "Chopping timber at the forest edge"
+            : plan.resource === "stone"
+              ? "Quarrying stone"
+              : plan.resource === "crops"
+                ? "Tending Edge Gardens"
+                : "Gathering herbs",
+          120,
+        ],
+        store: ["Carrying", `Storing ${h.carrying?.kind ?? "goods"}`, 25],
+        build: [
+          "Building",
+          "Working on " + (buildingById(w.village, plan.buildingId ?? "")?.name ?? "village"),
+          180,
+        ],
+        guard: ["Guarding", "Keeping watch at Forest Gate", 240],
+        socialize: ["Socializing", "Talking at Hearth Square", 180],
+        sleep: ["Sleeping", "Sleeping at " + (buildingById(w.village, h.homeHut)?.name ?? "home"), 1200],
+        hunt: ["Hunting", "Tracking game near the edge", 10],
+      };
+      const entry = durations[plan.action];
+      if (entry) {
+        startHumanDo(w, h, plan.action, entry[2], entry[0], entry[1], plan);
+        return;
+      }
+    } else {
+      if (w.time < plan.until) {
+        h.next = Math.max(w.time + 1, Math.min(plan.until, w.time + 10));
+        return;
+      }
+      completeHumanPlan(w, h, plan, nearAnimals, killAnimal);
+      return;
+    }
+  }
+
+  if (h.path.length) {
+    followHumanPath(h, dt);
+    h.next = w.time + 1;
+    return;
+  }
+  if (w.time < h.until) {
+    h.next = Math.min(w.time + 8, h.until);
+    return;
+  }
+
+  h.turn++;
+  const u = (salt: number) => hash(w.seed, h.id, h.turn, salt);
+  const hr = hourOf(w);
+  const night = hr >= 22 || hr < 5.5;
+  const watcherNight = h.role === "watcher" && hr >= 22 && hr < 0.5;
+  const v = w.village;
+
+  // 1. Heal if sick and herbs exist
+  if (h.sick > w.time && v.stock.herbs > 0) {
+    if (applyHumanAction(w, h, { action: "heal" }).ok) return;
+  }
+
+  // 2. Drink if thirsty
+  if (h.water < 38) {
+    if (applyHumanAction(w, h, { action: "drink" }).ok) return;
+    const bank = nearest(h, banks.filter((b) => route(h, b, "land").length > 0));
+    if (bank && startHumanWalk(w, h, "drink", bank, "Exploring", "Walking to river to drink")) return;
+  }
+
+  // 3. Eat if hungry
+  if (h.food < 46) {
+    if (v.stock.food >= 2 && applyHumanAction(w, h, { action: "eat" }).ok) return;
+    if (applyHumanAction(w, h, { action: "gather", kind: "crops" }).ok) return;
+  }
+
+  // 4. Sleep at night or when exhausted
+  if (((night && !watcherNight) || h.energy < 18) && h.energy < 90) {
+    const home = hutPoint(v, h.homeHut);
+    if (dist(h, home) > 2.8) {
+      if (startHumanWalk(w, h, "sleep", home, "Exploring", "Walking home to sleep")) return;
+    } else {
+      startHumanDo(
+        w,
+        h,
+        "sleep",
+        900,
+        "Sleeping",
+        "Asleep in " + (buildingById(v, h.homeHut)?.name ?? v.name),
+      );
+      return;
+    }
+  }
+
+  // 5. Carry gathered load back to stores
+  if (h.carrying) {
+    if (applyHumanAction(w, h, { action: "store" }).ok) return;
+  }
+
+  // 6. Repair or build when materials allow
+  const caps = villageStockCaps(v);
+  const needsBuild = v.buildings.find((b) => !b.built || b.hp < 75);
+  if (
+    needsBuild &&
+    v.stock.wood >= 2 &&
+    v.stock.stone >= 1 &&
+    (h.role === "builder" || u(1) < 0.22) &&
+    !humanYoung(h, w.time)
+  ) {
+    if (applyHumanAction(w, h, { action: "build", buildingId: needsBuild.id }).ok) return;
+  }
+
+  // 7. Role & village-stock priorities
+  if (!humanYoung(h, w.time)) {
+    if (
+      (h.role === "hunter" || v.stock.food < 24) &&
+      v.stock.food < caps.food * 0.75 &&
+      (v.stock.food < 36 || u(2) < 0.35)
+    ) {
+      const prey = nearest(
+        h,
+        w.animals.filter((a) => {
+          if (a.dead !== undefined) return false;
+          if (!["Deer", "Boar", "Hare"].includes(a.kind)) return false;
+          const liveOfKind = w.animals.filter((x) => x.kind === a.kind && x.dead === undefined).length;
+          return liveOfKind > Math.max(3, Math.floor(kinds[a.kind].count * 0.6));
+        }),
+        48,
+      );
+      if (prey && route(h, prey, "land").length > 0) {
+        if (
+          startHumanWalk(w, h, "hunt", prey, "Hunting", `Tracking ${prey.kind.toLowerCase()}`, {
+            target: prey.id,
+          })
+        )
+          return;
+      }
+    }
+
+    if (
+      (h.role === "woodcutter" || v.stock.wood < 22) &&
+      v.stock.wood < caps.wood - 4 &&
+      applyHumanAction(w, h, { action: "gather", kind: "wood" }).ok
+    )
+      return;
+
+    if (
+      (h.role === "builder" || v.stock.stone < 14) &&
+      v.stock.stone < caps.stone - 4 &&
+      applyHumanAction(w, h, { action: "gather", kind: "stone" }).ok
+    )
+      return;
+
+    if (
+      (h.role === "herbalist" || v.stock.herbs < 10) &&
+      v.stock.herbs < caps.herbs - 2 &&
+      applyHumanAction(w, h, { action: "gather", kind: "herbs" }).ok
+    )
+      return;
+
+    if (
+      (h.role === "forager" || v.stock.food < 44) &&
+      v.stock.food < caps.food - 4 &&
+      applyHumanAction(w, h, { action: "gather", kind: "crops" }).ok
+    )
+      return;
+
+    if (
+      (h.role === "watcher" || (!isGuarded(v, w.time) && (hr >= 17 || hr < 7))) &&
+      applyHumanAction(w, h, { action: "guard" }).ok
+    )
+      return;
+  }
+
+  // 8. Socialize at Hearth Square in dusk/evening or when lonely
+  if ((h.social < 58 || (hr >= 17 && hr < 21.5 && u(3) < 0.5)) && applyHumanAction(w, h, { action: "socialize" }).ok)
+    return;
+
+  // 9. Curious stroll between village places or Salt Lick / Eastern Trail edge
+  if (h.wonder < 58 || u(4) < 0.32) {
+    const dest =
+      u(5) < 0.25 && !humanYoung(h, w.time)
+        ? p(46, 25) // Salt Lick Cafe edge walk
+        : villagePlaces[
+            (["square", "granary", "carpentry", "well", "garden", "watchpost"] as VillagePlaceId[])[
+              Math.floor(u(6) * 6) % 6
+            ]
+          ].at;
+    if (dist(h, dest) > 3 && startHumanWalk(w, h, "go_to", dest, "Exploring", "Walking along Timberedge"))
+      return;
+  }
+
+  // 10. Social chatter if standing near another villager
+  const neighbor = nearHumans.find((o) => o.id !== h.id && dist(o, h) < 4);
+  if (neighbor && u(7) < 0.4) {
+    gainNeed(h, "Social", 10);
+    startHumanDo(w, h, "wait", 45, "Socializing", `Chatting with ${neighbor.name}`);
+    return;
+  }
+
+  startHumanDo(w, h, "wait", 60, "Resting", `Resting in ${v.name}`);
+}
+
+export function humanSettle(w: World) {
+  const bodies = w.humans.filter(liveHuman);
+  const fire = villagePlaces.square.at;
+  for (const h of bodies) {
+    const fd = dist(h, fire);
+    if (fd < 1.85) {
+      const ang = fd < 1e-4 ? ((h.id % 4) * Math.PI) / 2 + 0.45 : Math.atan2(h.z - fire.z, h.x - fire.x);
+      const nx = fire.x + Math.cos(ang) * 2.1,
+        nz = fire.z + Math.sin(ang) * 2.1;
+      if (allowed(p(nx, nz), "land")) {
+        h.x = nx;
+        h.z = nz;
+      }
+    }
+  }
+  for (let i = 0; i < bodies.length; i++) {
+    for (let j = i + 1; j < bodies.length; j++) {
+      const a = bodies[i],
+        b = bodies[j],
+        d = dist(a, b);
+      if (d >= 0.9) continue;
+      const ang = d < 1e-6 ? ((a.id * 2.1 + b.id) % (Math.PI * 2)) : Math.atan2(b.z - a.z, b.x - a.x);
+      const push = (0.9 - d) * 0.5;
+      const dx = Math.cos(ang) * push,
+        dz = Math.sin(ang) * push;
+      if (allowed(p(a.x - dx, a.z - dz), "land")) {
+        a.x -= dx;
+        a.z -= dz;
+      }
+      if (allowed(p(b.x + dx, b.z + dz), "land")) {
+        b.x += dx;
+        b.z += dz;
+      }
+    }
+  }
+}
+
+export function humanPopulation(w: World) {
+  const v = w.village;
+  for (const h of w.humans) {
+    if (!liveHuman(h)) continue;
+    if (w.time - h.born >= h.life) {
+      dieHuman(w, h, "Old age");
+      continue;
+    }
+    if (hash(w.seed, h.id, w.time, "hsick") < 0.004) {
+      h.sick = w.time + day * 2;
+      humanNote(w, h, `${h.name} came down with a fever.`);
+    }
+  }
+
+  const living = w.humans.filter(liveHuman);
+  const huts = builtHuts(v);
+  const cap = Math.min(16, Math.max(6, huts.length * 3));
+
+  // New settler arrives from Eastern Trail if the village falls low
+  if (living.length < 5 && hash(w.seed, "hmig", w.time) < 0.65) {
+    const role = roles[living.length % roles.length];
+    const hut = huts[living.length % huts.length]?.id ?? "hut-1";
+    const arriving = spawnHuman(w, {
+      role,
+      female: living.filter((x) => x.female).length < living.length / 2,
+      ageYears: 20 + Math.floor(hash(w.seed, "hage", w.time) * 14),
+      homeHut: hut,
+      household: (living.length % huts.length) + 1,
+      at: p(84, 58),
+      founder: true,
+    });
+    humanNote(w, arriving, `${arriving.name} arrived along Eastern Trail to join ${v.name}.`);
+    return;
+  }
+
+  // Natural births when huts and food support growth
+  if (living.length < cap && v.stock.food >= 32) {
+    for (const mother of living) {
+      if (
+        !mother.female ||
+        humanYoung(mother, w.time) ||
+        mother.health < 75 ||
+        mother.food < 35 ||
+        w.time - mother.lastBirth < day * 180
+      )
+        continue;
+      const partner = living.find(
+        (m) =>
+          m.id === mother.partner ||
+          (!m.female &&
+            !humanYoung(m, w.time) &&
+            m.household === mother.household &&
+            !mother.parents.includes(m.id)),
+      );
+      if (partner && hash(w.seed, w.time, mother.id, "hbirth") < 0.04) {
+        const baby = spawnHuman(w, {
+          role: roles[w.nextId % roles.length],
+          female: w.nextId % 2 === 1,
+          ageYears: 0,
+          homeHut: mother.homeHut,
+          household: mother.household,
+          parents: [mother.id, partner.id],
+          at: hutPoint(v, mother.homeHut),
+        });
+        mother.lastBirth = w.time;
+        humanNote(w, mother, `${mother.name} gave birth to ${baby.name}.`);
+        humanNote(w, partner, `${baby.name} joined the family in ${v.name}.`);
+        break;
+      }
+    }
+  }
+}

@@ -20,7 +20,10 @@ try {
   await page.waitForSelector("nav");
   await page.waitForTimeout(2500);
   await page.screenshot({ path: "data/forest.jpg", quality: 93 });
-  const button = (name) => page.getByRole("button", { name, exact: true });
+  const button = (name) =>
+    name === "World clock"
+      ? page.getByRole("button", { name: /^World clock/ })
+      : page.getByRole("button", { name, exact: true });
   for (const name of [
     "Vital signs",
     "Diary",
@@ -34,7 +37,10 @@ try {
     await button(name).focus();
     assert.ok(await button(name).getByRole("tooltip").isVisible(), name);
     await page.keyboard.press("Enter");
-    const dialog = page.getByRole("dialog", { name });
+    const dialog =
+      name === "World clock"
+        ? page.getByRole("dialog", { name: "World clock" })
+        : page.getByRole("dialog", { name });
     await dialog.waitFor();
     if (name === "Diary") await page.locator("article").first().waitFor();
     if (name === "Wildlife") {
@@ -42,14 +48,56 @@ try {
       await page.locator("details .row").first().click();
       await page.locator(".caption").filter({ hasText: "Elephant" }).waitFor();
       await button("Return to fox").click();
+    } else if (name === "Region map") {
+      await dialog.getByText("Hearth Square").click();
+      await page.waitForTimeout(1500);
+      await page.locator(".track").click();
     } else await page.keyboard.press("Escape");
     await dialog.waitFor({ state: "hidden" });
   }
+  // Right-side region cluster: Village -> Timberedge details + villager follow -> Town Coming Soon -> Jungle
+  await button("Village").click();
+  await page.getByRole("button", { name: "Timberedge details" }).waitFor();
+  await page.waitForTimeout(1500);
+  await page.screenshot({ path: "data/village-square.jpg", quality: 92 });
+  await page.getByRole("button", { name: "Timberedge details" }).click();
+  const villageDialog = page.getByRole("dialog", { name: "Village" });
+  await villageDialog.getByText("Timberedge", { exact: true }).waitFor();
+  await villageDialog.getByRole("button", { name: /Arjun/ }).click();
+  await page.locator(".caption").filter({ hasText: "Villager" }).waitFor();
+  await page.waitForTimeout(1500);
+  await page.screenshot({ path: "data/village.jpg", quality: 92 });
+  await button("Town").click();
+  await page.getByText("Town · Coming Soon").waitFor();
+  await page.waitForTimeout(1500);
+  await page.screenshot({ path: "data/town.jpg", quality: 92 });
+  await button("Jungle").click();
+  await page.locator(".caption").filter({ hasText: "Fox" }).waitFor();
+
+  await button("Roadmap").click();
+  const roadDialog = page.getByRole("dialog", { name: "Roadmap" });
+  await roadDialog.getByText("5 of 9 live").waitFor();
+  await page.keyboard.press("Escape");
+  await roadDialog.waitFor({ state: "hidden" });
+  const vRes = await page.request.get(base + "/api/village");
+  assert.equal(vRes.status(), 200);
+  const vJson = await vRes.json();
+  assert.equal(vJson.name, "Timberedge");
+  assert.ok(vJson.humans.length >= 4);
+  const almanacRes = await page.request.get(base + "/api/almanac");
+  assert.equal(almanacRes.status(), 200);
+  assert.equal((await almanacRes.json()).villagePlaces.length, 6);
+  const docsHtml = await (await page.request.get(base + "/docs")).text();
+  assert.ok(docsHtml.includes("Timberedge"));
   await button("Sound").click();
   await button("Mute").click();
   await button("Aerial view").click();
+  await page.locator(".overview-tag.jungle").waitFor();
+  await page.locator(".overview-tag.village").waitFor();
+  await page.locator(".overview-tag.town").waitFor();
   await page.waitForTimeout(2200);
   await page.screenshot({ path: "data/aerial.jpg", quality: 90 });
+  await button("Jungle").click();
   await page.setViewportSize({ width: 390, height: 844 });
   await page.locator(".track").click();
   await page.waitForTimeout(2400);

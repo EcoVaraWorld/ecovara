@@ -1,17 +1,29 @@
 import * as T from "three";
 import { Batch, PI } from "./art";
 import { altitude, drawAnimal } from "./animals";
+import { drawHuman, drawVillage } from "./villageView";
 import { forest, water } from "./forest";
-import { clamp, ground, hash, p, shore, dist, type Point } from "../world/land";
+import { clamp, ground, hash, p, shore, dist, townCenter, villageCenter, type Point } from "../world/land";
 import { day, kinds, year } from "../world/species";
-import type { Snapshot, Visible } from "../world/sim";
+import type { Snapshot, Visible, VisibleHuman } from "../world/sim";
+
+export type OverviewMarker = {
+  id: "jungle" | "village" | "town";
+  label: string;
+  sub: string;
+  x: number;
+  y: number;
+  visible: boolean;
+};
+
 export function mount(
   canvas: HTMLCanvasElement,
   select: (id: number) => void,
   release: () => void,
+  onOverview?: (markers: OverviewMarker[] | null) => void,
 ) {
   const scene = new T.Scene(),
-    camera = new T.PerspectiveCamera(45, 1, 0.04, 540);
+    camera = new T.PerspectiveCamera(45, 1, 0.04, 900);
   const renderer = new T.WebGLRenderer({
     canvas,
     antialias: true,
@@ -36,7 +48,9 @@ export function mount(
   const hemi = new T.HemisphereLight(0xe3f7ff, 0xc3ce9b, 1.58),
     rim = new T.DirectionalLight(0xffedcf, 1.1);
   const fill = new T.PointLight("#fff1cf", 4.2, 8, 1.8);
-  scene.add(fill);
+  const hearthLight = new T.PointLight("#ffad54", 1.2, 28, 1.4);
+  hearthLight.position.set(84, ground(84, 34) + 1.8, 34);
+  scene.add(fill, hearthLight);
   const fog = new T.FogExp2(0xa3cad3, 0.028);
   scene.fog = fog;
   scene.add(sun, sun.target, hemi, rim);
@@ -85,7 +99,7 @@ void main(){
  #include <colorspace_fragment>
 }`,
   });
-  const sky = new T.Mesh(new T.SphereGeometry(350, 32, 16), skyMat);
+  const sky = new T.Mesh(new T.SphereGeometry(480, 32, 16), skyMat);
   scene.add(sky);
 
   // Rain streaks and drifting leaves — plain JS buffers wrapped around the view.
@@ -212,6 +226,8 @@ void main(){
     flatShading: true,
   });
   const animals = new Batch(animalMat, true),
+    humans = new Batch(animalMat, true),
+    villageBatch = new Batch(animalMat, true),
     fx = new Batch(new T.MeshBasicMaterial({ side: T.DoubleSide }), true),
     fruit = new Batch(animalMat, true);
   const shade = new Batch(
@@ -222,7 +238,7 @@ void main(){
     }),
     true,
   );
-  scene.add(animals.root, fx.root, shade.root, fruit.root);
+  scene.add(animals.root, humans.root, villageBatch.root, fx.root, shade.root, fruit.root);
   let snapshot: Snapshot,
     focus = 1,
     follow = true,
@@ -241,8 +257,12 @@ void main(){
     compact = false;
   const look = new T.Vector3(),
     center = new T.Vector3(),
-    desired = new T.Vector3();
-  const current = new Map<number, Visible>();
+    desired = new T.Vector3(),
+    overviewAnchor = new T.Vector3(64, ground(64, 28) + 2, 28);
+  let lastOverviewEmit = 0,
+    wasOverview = false;
+  const current = new Map<number, Visible>(),
+    currentHumans = new Map<number, VisibleHuman>();
   const hits: { id: number; x: number; y: number; r: number; d: number }[] = [];
   function resize() {
     camera.aspect = canvas.clientWidth / canvas.clientHeight;
@@ -262,7 +282,7 @@ void main(){
     center.x = clamp(
       center.x + speed * (-x * Math.cos(yaw) - y * Math.sin(yaw)),
       -108,
-      108,
+      144,
     );
     center.z = clamp(
       center.z + speed * (x * Math.sin(yaw) - y * Math.cos(yaw)),
@@ -319,7 +339,7 @@ void main(){
     pinch = 0;
   };
   function adjust(factor: number) {
-    targetZoom = clamp(targetZoom * factor, 1.95, 175);
+    targetZoom = clamp(targetZoom * factor, 1.95, 240);
   }
   canvas.onwheel = (e) => {
     e.preventDefault();
@@ -370,7 +390,8 @@ void main(){
   });
   let ready = false,
     received = 0;
-  const previous = new Map<number, Point>();
+  const previous = new Map<number, Point>(),
+    previousHumans = new Map<number, Point>();
   function frame(ms: number) {
     requestAnimationFrame(frame);
     if (!snapshot || document.hidden) return;
@@ -399,17 +420,42 @@ void main(){
         moving: a.moving || Math.hypot(a.x - x, a.z - z) > 0.035,
       });
     }
-    const hero =
-      current.get(focus) ??
-      current.get(snapshot.fox) ??
-      current.values().next().value;
+    for (const h of snapshot.humans ?? []) {
+      const v = currentHumans.get(h.id);
+      if (!v) {
+        currentHumans.set(h.id, { ...h });
+        continue;
+      }
+      const from = previousHumans.get(h.id) ?? h,
+        progress = clamp((ms - received) / 1000);
+      const x = from.x + (h.x - from.x) * progress,
+        z = from.z + (h.z - from.z) * progress,
+        angle =
+          v.angle +
+          Math.atan2(Math.sin(h.angle - v.angle), Math.cos(h.angle - v.angle)) *
+            blend;
+      Object.assign(v, h, {
+        x,
+        z,
+        angle,
+        moving: h.moving || Math.hypot(h.x - x, h.z - z) > 0.035,
+      });
+    }
+    const heroAnimal = current.get(focus),
+      heroHuman = heroAnimal ? undefined : currentHumans.get(focus),
+      hero =
+        heroAnimal ??
+        heroHuman ??
+        current.get(snapshot.fox) ??
+        current.values().next().value;
     if (!hero) return;
     const size = (a: Visible) =>
       kinds[a.kind].size *
       (0.56 +
         0.44 *
           clamp((snapshot.time - a.born) / Math.min(year * 4, a.life * 0.12)));
-    const s = size(hero),
+    const isHumanHero = hero === heroHuman;
+    const s = isHumanHero ? 1.25 : size(hero as Visible),
       level = snapshot.level;
     const hour =
         ((((snapshot.time + snapshot.origin) % day) + day) % day) / 3600,
@@ -438,24 +484,37 @@ void main(){
     if (follow)
       center.set(
         hero.x,
-        altitude(hero, t, level) + s * (hero.act === "Sleeping" ? 0.37 : 0.59),
+        isHumanHero
+          ? ground(hero.x, hero.z) + (hero.act === "Sleeping" ? 0.35 : 0.96)
+          : altitude(hero as Visible, t, level) +
+              s * (hero.act === "Sleeping" ? 0.37 : 0.59),
         hero.z,
       );
+    zoom += (targetZoom - zoom) * blend;
+    const overviewBlend = clamp((zoom - 68) / 56);
+    const targetLook =
+      overviewBlend > 0
+        ? center.clone().lerp(overviewAnchor, overviewBlend * 0.92)
+        : center;
     if (!ready) {
-      look.copy(center);
+      look.copy(targetLook);
       ready = true;
     }
-    look.lerp(center, 1 - Math.exp(-dt * 6));
-    zoom += (targetZoom - zoom) * blend;
+    look.lerp(targetLook, 1 - Math.exp(-dt * 6));
     const d =
       zoom *
       (1 + (Math.max(0.52, s) - 1) * clamp((14 - zoom) / 10)) *
       (camera.aspect < 0.85 ? 1.33 : 1);
-    const angle = Math.max(
-        pitch,
-        Math.min(1.46, 0.17 + Math.max(0, zoom - 5) * 0.025),
-      ),
+    const autoAngle =
+      zoom <= 42
+        ? 0.17 + Math.max(0, zoom - 5) * 0.015
+        : Math.min(0.84, 0.725 + (zoom - 42) * 0.0008);
+    const angle = Math.max(pitch, autoAngle),
       reach = Math.cos(angle) * d;
+    if (!drag && overviewBlend > 0.25) {
+      const targetYaw = 0.08;
+      yaw += Math.atan2(Math.sin(targetYaw - yaw), Math.cos(targetYaw - yaw)) * (1 - Math.exp(-dt * 2.2)) * overviewBlend;
+    }
     desired.set(
       look.x + reach * Math.sin(yaw),
       look.y + Math.sin(angle) * d,
@@ -492,7 +551,7 @@ void main(){
     fog.density =
       ((stormW ? 0.047 : rainW ? 0.04 : mistW ? 0.064 : heatW ? 0.02 : 0.022) +
         (1 - daylight) * 0.006) /
-      (1 + zoom * 0.021);
+      (1 + zoom * 0.036);
     sky.position.copy(camera.position);
     skyMat.uniforms.base.value.copy(fog.color);
     skyMat.uniforms.top.value
@@ -545,11 +604,16 @@ void main(){
     updateWater(t, level, 0.1 + 0.9 * light + flash * 0.25);
     updateRain(t, weather, look, flash);
     updateLeaves(t, weather, look);
+    hearthLight.intensity = 0.6 + (1 - daylight) * 5.2;
     animals.reset();
+    humans.reset();
+    villageBatch.reset();
     fx.reset();
     shade.reset();
     fruit.reset();
     hits.length = 0;
+    if (snapshot.village)
+      drawVillage(villageBatch, fx, snapshot.village, t, daylight);
     const screen = new T.Vector3();
     for (const data of snapshot.animals) {
       const a = current.get(data.id)!,
@@ -603,6 +667,46 @@ void main(){
           zoom * 0.004,
           zoom * 0.004,
           zoom * 0.004,
+        );
+    }
+    for (const data of snapshot.humans ?? []) {
+      const h = currentHumans.get(data.id)!;
+      if (!h) continue;
+      const y = ground(h.x, h.z),
+        distance = screen
+          .set(h.x, y + 0.95, h.z)
+          .distanceTo(camera.position);
+      screen.project(camera);
+      if (
+        Math.abs(screen.x) > 1.5 ||
+        Math.abs(screen.y) > 1.5 ||
+        screen.z > 1 ||
+        distance > 110 + zoom
+      )
+        continue;
+      if (zoom > 24)
+        screen.set(h.x, Math.max(y + 1, ground(h.x, h.z) + 13), h.z).project(camera);
+      const x = (screen.x + 1) * innerWidth * 0.5,
+        sy = (1 - screen.y) * innerHeight * 0.5;
+      hits.push({
+        id: h.id,
+        x,
+        y: sy,
+        r: clamp((innerHeight * 1.15 * 0.74) / distance, 14, 154),
+        d: distance,
+      });
+      drawHuman(humans, h, y, t, snapshot.time, distance < 19);
+      shade.add("round", "#202817", h.x, y + 0.017, h.z, 0.36, 0.05, 0.42, 0, h.angle);
+      if (zoom > 24)
+        fx.add(
+          "ball",
+          h.id === focus ? "#ffbd4c" : "#8fd6a8",
+          h.x,
+          Math.max(y + 1, ground(h.x, h.z) + 13),
+          h.z,
+          zoom * 0.0045,
+          zoom * 0.0045,
+          zoom * 0.0045,
         );
     }
     for (const pt of snapshot.fruit)
@@ -702,11 +806,42 @@ void main(){
         );
       }
     animals.flush();
+    humans.flush();
+    villageBatch.flush();
     shade.flush();
     fx.flush();
     fruit.flush();
     renderer.render(scene, camera);
     canvas.dataset.ready = "true";
+    if (onOverview) {
+      const inOverview = zoom >= 68;
+      if (inOverview && ms - lastOverviewEmit > 50) {
+        lastOverviewEmit = ms;
+        wasOverview = true;
+        const proj = new T.Vector3();
+        const regionPts: [OverviewMarker["id"], string, string, number, number][] = [
+          ["jungle", "Jungle", "26 species · Ember", 0, 10],
+          ["village", "Timberedge Village", `${snapshot.village?.population ?? 8} villagers`, villageCenter.x, villageCenter.z],
+          ["town", "Town", "Coming soon", townCenter.x, townCenter.z],
+        ];
+        onOverview(
+          regionPts.map(([id, label, sub, rx, rz]) => {
+            proj.set(rx, ground(rx, rz) + 8, rz).project(camera);
+            return {
+              id,
+              label,
+              sub,
+              x: clamp((proj.x + 1) * innerWidth * 0.5, 75, innerWidth - 130),
+              y: clamp((1 - proj.y) * innerHeight * 0.5, 95, innerHeight - 105),
+              visible: proj.z < 1 && Math.abs(proj.x) <= 1.08 && Math.abs(proj.y) <= 1.08,
+            };
+          }),
+        );
+      } else if (!inOverview && wasOverview) {
+        wasOverview = false;
+        onOverview(null);
+      }
+    }
     slow = dt > 0.06 ? slow + 1 : Math.max(0, slow - 1);
     if (slow > 7 && !compact) {
       compact = true;
@@ -732,6 +867,13 @@ void main(){
       }
       for (const id of current.keys())
         if (!previous.has(id)) current.delete(id);
+      previousHumans.clear();
+      for (const h of data.humans ?? []) {
+        const last = currentHumans.get(h.id);
+        if (last) previousHumans.set(h.id, p(last.x, last.z));
+      }
+      for (const id of currentHumans.keys())
+        if (!previousHumans.has(id)) currentHumans.delete(id);
       snapshot = data;
     },
     track(id: number, reset = true) {
@@ -749,14 +891,21 @@ void main(){
     },
     zoom: adjust,
     aerial() {
-      targetZoom = 124;
-      pitch = 0.206;
-    },
-    go(pt: Point) {
       follow = false;
-      center.set(pt.x, ground(pt.x, pt.z) + 0.6, pt.z);
-      pitch = 0.46;
-      targetZoom = 16;
+      center.copy(overviewAnchor);
+      targetZoom = 158;
+      pitch = 0.62;
+      yaw = 0.08;
+    },
+    go(pt: Point, nextZoom = 18, nextPitch = 0.44, nextYaw = 0.25) {
+      follow = false;
+      center.set(pt.x, ground(pt.x, pt.z) + 0.8, pt.z);
+      pitch = nextPitch;
+      yaw = nextYaw;
+      targetZoom = nextZoom;
+    },
+    overviewMode() {
+      return zoom >= 68;
     },
   };
 }

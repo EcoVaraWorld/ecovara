@@ -42,14 +42,18 @@ import {
   Zap,
   Mail,
   CircleDollarSign,
+  Home,
+  User,
+  Trees,
+  Building2,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import "@fontsource/dm-sans/latin-400.css";
 import "@fontsource/dm-sans/latin-600.css";
 import "@fontsource/fraunces/latin-500.css";
 import "./style.css";
-import { mount, type Viewer } from "./view";
-import { landmarks, place, ground, shore, clamp } from "../world/land";
+import { mount, type OverviewMarker, type Viewer } from "./view";
+import { landmarks, place, ground, shore, clamp, townCenter, villageCenter, villagePathDist } from "../world/land";
 import {
   day,
   kinds,
@@ -58,10 +62,13 @@ import {
   seasons,
   weatherNames,
 } from "../world/species";
-import type { Animal, Snapshot, Entry, Visible } from "../world/sim";
+import type { Animal, Snapshot, Entry, Visible, VisibleHuman } from "../world/sim";
 import { places } from "../world/places";
+import { villagePlaceList, villagePlaces } from "../world/village";
 import { ambience } from "./sound";
 type Data = Snapshot & { voice: string; gifts?: number };
+type Subject = Visible | VisibleHuman;
+const isHuman = (a: Subject | Animal): a is VisibleHuman => !("kind" in a);
 const tabs: [string, LucideIcon][] = [
   ["Vital signs", HeartPulse],
   ["Diary", BookOpen],
@@ -104,8 +111,8 @@ const roadmap: { title: string; note: string; done: boolean }[] = [
   },
   {
     title: "Village",
-    note: "A first village takes root at the forest's edge.",
-    done: false,
+    note: "Timberedge takes root at the forest's edge with independent villagers, huts, stores and gathering.",
+    done: true,
   },
   {
     title: "Town",
@@ -118,7 +125,7 @@ const roadmap: { title: string; note: string; done: boolean }[] = [
     done: false,
   },
 ];
-const rings: [string, LucideIcon, string, (a: Visible) => number][] = [
+const rings: [string, LucideIcon, string, (a: Subject) => number][] = [
   ["Belly", Utensils, "#f6b65e", (a) => a.needs.Belly],
   ["Rest", Bed, "#9bb7ff", (a) => a.needs.Rest],
   ["Social", Users, "#f08fa8", (a) => a.needs.Social],
@@ -256,10 +263,17 @@ function Social() {
     </div>
   );
 }
-function Portrait({ a }: { a: Pick<Visible, "kind"> }) {
+function subjectKind(a: Subject | (Animal & { role?: string })) {
+  if ("kind" in a) return a.kind;
+  const r = a.role ?? "villager";
+  return "Villager · " + r[0].toUpperCase() + r.slice(1);
+}
+function Portrait({ a }: { a: Pick<Visible, "kind"> | Pick<VisibleHuman, "role"> }) {
   return (
     <span className="portrait">
-      {a.kind === "Fox" ? (
+      {"role" in a ? (
+        <User size={28} />
+      ) : a.kind === "Fox" ? (
         <svg viewBox="0 0 60 60" width="100%">
           <path fill="#492816" d="M8 8L24 17H36L52 8L49 30H11Z" />
           <path
@@ -292,7 +306,7 @@ function formatClock(t: number) {
   const d = new Date(t * 1000);
   return d.toISOString().slice(11, 19);
 }
-function age(a: Animal | Visible, t: number) {
+function age(a: Animal | Visible | VisibleHuman, t: number) {
   const n = ((a as Animal).dead ?? t) - a.born;
   return n < year
     ? Math.floor(n / day) + " days"
@@ -304,7 +318,7 @@ function MapView({
   go,
 }: {
   data: Data;
-  a: Visible;
+  a: Subject;
   go: (p: { x: number; z: number }) => void;
 }) {
   const ref = useRef<HTMLCanvasElement>(null);
@@ -312,25 +326,50 @@ function MapView({
     const ctx = ref.current!.getContext("2d")!;
     for (let x = -110; x <= 110; x++)
       for (let z = -110; z <= 110; z++) {
-        const y = ground(x, z);
+        const y = ground(x, z),
+          vp = villagePathDist(x, z),
+          vr = Math.hypot(x - villageCenter.x, z - villageCenter.z),
+          gd = Math.hypot(x - villagePlaces.garden.at.x, z - villagePlaces.garden.at.z);
         ctx.fillStyle =
           shore(x, z) < 0
             ? "#70bac0"
-            : y > 5
-              ? "#aab176"
-              : y > 3
-                ? "#628752"
-                : y > 1
-                  ? "#396642"
-                  : "#88a751";
+            : gd < 4.4
+              ? "#6a5034"
+              : vr < 6.2 || vp < 1.3
+                ? "#c59d63"
+                : vr < 21
+                  ? "#7fa24b"
+                  : y > 5
+                    ? "#aab176"
+                    : y > 3
+                      ? "#628752"
+                      : y > 1
+                        ? "#396642"
+                        : "#88a751";
         ctx.fillRect(220 + x * 2, 220 + z * 2, 2, 2);
       }
-    for (const b of [...data.animals, a]) {
-      ctx.fillStyle = b === a ? "#ffae39" : "#ffffffae";
+    for (const bld of data.village?.buildings ?? []) {
+      ctx.fillStyle = bld.built ? "#f6daa3" : "#b9a77e";
+      ctx.fillRect(220 + bld.at.x * 2 - 2, 220 + bld.at.z * 2 - 2, 4, 4);
+    }
+    for (const b of data.animals) {
+      if (b === a) continue;
+      ctx.fillStyle = "#ffffffae";
       ctx.beginPath();
-      ctx.arc(220 + b.x * 2, 220 + b.z * 2, b === a ? 7 : 2, 0, Math.PI * 2);
+      ctx.arc(220 + b.x * 2, 220 + b.z * 2, 2, 0, Math.PI * 2);
       ctx.fill();
     }
+    for (const h of data.humans ?? []) {
+      if (h === a) continue;
+      ctx.fillStyle = "#8fd6a8";
+      ctx.beginPath();
+      ctx.arc(220 + h.x * 2, 220 + h.z * 2, 2.6, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = "#ffae39";
+    ctx.beginPath();
+    ctx.arc(220 + a.x * 2, 220 + a.z * 2, 7, 0, Math.PI * 2);
+    ctx.fill();
   }, [data, a]);
   return (
     <>
@@ -347,7 +386,16 @@ function MapView({
           });
         }}
       />
-      <p>The gold marker is {a.name}. Choose a place to visit.</p>
+      <p>The gold marker is {a.name}. Green markers are villagers in Timberedge.</p>
+      <h4>Timberedge Village</h4>
+      {villagePlaceList.map((vp) => (
+        <button className="row" key={vp.id} onClick={() => go(vp.at)}>
+          <Home size={17} />
+          {vp.name}
+          <ChevronRight />
+        </button>
+      ))}
+      <h4>Jungle Landmarks</h4>
       {landmarks.map((l) => (
         <button className="row" key={l.name} onClick={() => go(l)}>
           <MapPin size={17} />
@@ -367,7 +415,7 @@ function Details({
   close,
 }: {
   tab: string;
-  a: Visible;
+  a: Subject;
   data: Data;
   select: (n: number) => void;
   go: (pt: { x: number; z: number }) => void;
@@ -375,12 +423,13 @@ function Details({
 }) {
   const foxNow = data.animals.find((b) => b.id === data.fox)?.name ?? "The fox";
   const [history, setHistory] = useState<Entry[]>([]),
-    [family, setFamily] = useState<Animal[]>([]),
+    [family, setFamily] = useState<(Animal & { role?: string; partner?: number })[]>([]),
     [query, setQuery] = useState(""),
-    [archive, setArchive] = useState<Animal>(),
+    [archive, setArchive] = useState<Animal & { role?: string; partner?: number }>(),
     [page, setPage] = useState(0);
   const person = archive ?? a;
   const [past, setPast] = useState<Animal[]>([]);
+  const humanSelected = isHuman(a);
   useEffect(() => {
     if (tab === "Diary")
       fetch("/api/archive")
@@ -434,7 +483,7 @@ function Details({
             <Portrait a={person} />
             <div>
               <h3>{person.name}</h3>
-              {person.kind} · {age(person, data.time)}
+              {subjectKind(person)} · {age(person, data.time)}
             </div>
           </div>
         )}
@@ -460,16 +509,23 @@ function Details({
             ))}
             <p>
               {a.doing || a.act}
-              {a.doing && a.doing.includes(places[a.here]?.name ?? "\u0000")
-                ? ""
-                : " · " + (places[a.here]?.name ?? place(a))}
+              {humanSelected
+                ? a.here && !(a.doing || "").includes(a.here)
+                  ? " · " + a.here
+                  : ""
+                : a.doing && a.doing.includes(places[(a as Visible).here]?.name ?? "\u0000")
+                  ? ""
+                  : " · " + (places[(a as Visible).here]?.name ?? place(a))}
               .{" "}
               {a.sick > data.time ? "Recovering from illness." : ""}
+              {humanSelected && a.carrying
+                ? ` Carrying ${a.carrying.amount} ${a.carrying.kind}.`
+                : ""}
             </p>
             <small>
               {a.bold > 0.6 ? "Bold" : "Cautious"} ·{" "}
               {a.curiosity > 0.5 ? "Inquisitive" : "Reserved"}
-              {a.id === data.fox
+              {a.id === data.fox || humanSelected
                 ? " · Mood " + a.moodWord.toLowerCase() + " · Feeling " + a.energyWord.toLowerCase()
                 : ""}
             </small>
@@ -554,8 +610,12 @@ function Details({
         )}
         {tab === "Family" && (
           <>
-            {!person.parents.length && (
-              <p>{person.name} joined the forest without known parents.</p>
+            {!person.parents.length && !("partner" in person && person.partner) && (
+              <p>
+                {isHuman(person)
+                  ? `${person.name} settled in Timberedge.`
+                  : `${person.name} joined the forest without known parents.`}
+              </p>
             )}
             {family
               .filter((b) => b.id !== person.id)
@@ -568,11 +628,13 @@ function Details({
                   }
                 >
                   {b.name} ·{" "}
-                  {person.parents.includes(b.id)
-                    ? "Parent"
-                    : b.parents.includes(person.id)
-                      ? "Offspring"
-                      : "Sibling"}{" "}
+                  {"partner" in person && person.partner === b.id
+                    ? "Partner"
+                    : person.parents.includes(b.id)
+                      ? "Parent"
+                      : b.parents.includes(person.id)
+                        ? "Offspring"
+                        : "Sibling"}{" "}
                   {b.dead !== undefined ? "†" : ""}
                   <ChevronRight />
                 </button>
@@ -610,7 +672,7 @@ function Details({
                     .includes(query.toLowerCase()),
               );
               return list.length ? (
-                <details key={k} open={query.length > 0 || a.kind === k}>
+                <details key={k} open={query.length > 0 || (!isHuman(a) && a.kind === k)}>
                   <summary>
                     {k} <small>{list.length}</small>
                   </summary>
@@ -628,6 +690,63 @@ function Details({
                 </details>
               ) : null;
             })}
+          </>
+        )}
+        {tab === "Village" && data.village && (
+          <>
+            <p>
+              <strong>{data.village.name}</strong> at the eastern forest edge ·{" "}
+              {data.village.population} villagers ·{" "}
+              {data.village.guarded ? "Gate guarded" : "Gate unguarded"}
+            </p>
+            <button className="row" onClick={() => go(data.village.center)}>
+              <Home size={17} />
+              Visit Hearth Square
+              <ChevronRight />
+            </button>
+            <h4>Stores</h4>
+            <div className="stock-grid">
+              {(
+                [
+                  ["Food", data.village.stock.food, data.village.caps.food],
+                  ["Wood", data.village.stock.wood, data.village.caps.wood],
+                  ["Stone", data.village.stock.stone, data.village.caps.stone],
+                  ["Water", data.village.stock.water, data.village.caps.water],
+                  ["Herbs", data.village.stock.herbs, data.village.caps.herbs],
+                ] as const
+              ).map(([label, val, cap]) => (
+                <div key={label} className="stock-pill">
+                  <span>{label}</span>
+                  <strong>
+                    {Math.round(val)}/{cap}
+                  </strong>
+                </div>
+              ))}
+            </div>
+            <h4>Villagers</h4>
+            {(data.humans ?? []).map((h) => (
+              <button
+                key={h.id}
+                className="row"
+                onClick={() => select(h.id)}
+              >
+                <span>
+                  {h.name} · <small>{h.role}</small>
+                </span>
+                <small>{h.doing || h.act}</small>
+                {a.id === h.id ? <Check /> : <ChevronRight />}
+              </button>
+            ))}
+            <h4>Buildings</h4>
+            {data.village.buildings.map((b) => (
+              <button key={b.id} className="row" onClick={() => go(b.at)}>
+                {b.name}
+                <small>
+                  {b.built ? `${Math.round(b.hp)}% sound` : `Building ${Math.round(b.progress)}%`}
+                </small>
+                <ChevronRight />
+              </button>
+            ))}
           </>
         )}
         {tab === "Roadmap" && (
@@ -706,8 +825,8 @@ function Details({
             <h3>ECOVARA</h3>
             <p>Every entity lives independently.</p>
             <p>
-              An autonomous forest. Every animal finds food, reacts to danger
-              and remembers places on its own.
+              An autonomous forest and edge village. Every animal and villager
+              finds food, reacts to danger and remembers places on its own.
             </p>
             <h4>Explore</h4>
             <p>
@@ -777,6 +896,9 @@ function App() {
     [panel, setPanel] = useState(""),
     [chosen, pick] = useState(0),
     [free, setFree] = useState(false),
+    [region, setRegion] = useState<"jungle" | "village" | "town">("jungle"),
+    [townSoon, setTownSoon] = useState(false),
+    [overview, setOverview] = useState<OverviewMarker[] | null>(null),
     [audio, setAudio] = useState(false),
     [offline, disconnect] = useState(false),
     [error, setError] = useState(false),
@@ -808,19 +930,52 @@ function App() {
     }
   }
   useEffect(() => () => window.clearTimeout(copyTimer.current), []);
+  const dataRef = useRef<Data | undefined>(undefined);
+  dataRef.current = data;
   function select(n: number) {
     id.current = n;
     pick(n);
     viewer.current?.track(n);
     setFree(false);
+    setTownSoon(false);
+    if (dataRef.current)
+      setRegion(
+        (dataRef.current.humans ?? []).some((h) => h.id === n) ? "village" : "jungle",
+      );
     setPanel("");
+  }
+  function goJungle() {
+    setRegion("jungle");
+    setTownSoon(false);
+    setPanel("");
+    if (data) select(data.fox);
+  }
+  function goVillage() {
+    if (!data?.village) return;
+    setRegion("village");
+    setTownSoon(false);
+    setFree(true);
+    setPanel("");
+    viewer.current?.go(data.village.center, 24, 0.44, 0.25);
+  }
+  function goTown() {
+    setRegion("town");
+    setFree(true);
+    setPanel("");
+    setTownSoon(true);
+    viewer.current?.go(townCenter, 22, 0.42, 0.22);
   }
   function show(t: string) {
     setPanel(panel === t ? "" : t);
   }
   useEffect(() => {
     try {
-      viewer.current = mount(canvas.current!, select, () => setFree(true));
+      viewer.current = mount(
+        canvas.current!,
+        select,
+        () => setFree(true),
+        setOverview,
+      );
     } catch (e) {
       console.error(e);
       setError(true);
@@ -832,20 +987,24 @@ function App() {
       disconnect(false);
       setData(w);
       viewer.current?.update(w);
+      const alive =
+        w.animals.some((a) => a.id === id.current) ||
+        (w.humans ?? []).some((h) => h.id === id.current);
       if (
-        !w.animals.some((a) => a.id === id.current) ||
+        !alive ||
         (id.current === lastFox.current && lastFox.current !== w.fox)
       )
         select(w.fox);
       lastFox.current = w.fox;
-      sound.current?.update(
-        w,
-        w.animals.find((a) => a.id === id.current)!,
-      );
+      const followedAnimal = w.animals.find((a) => a.id === id.current);
+      if (followedAnimal) sound.current?.update(w, followedAnimal);
     };
     s.onerror = () => disconnect(true);
     const key = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setPanel("");
+      if (e.key === "Escape") {
+        setPanel("");
+        setTownSoon(false);
+      }
     };
     document.addEventListener("keydown", key);
     return () => {
@@ -853,7 +1012,9 @@ function App() {
       document.removeEventListener("keydown", key);
     };
   }, []);
-  const a = data?.animals.find((v) => v.id === chosen),
+  const a: Subject | undefined =
+      data?.animals.find((v) => v.id === chosen) ??
+      data?.humans?.find((v) => v.id === chosen),
     time = (data?.origin ?? 0) + (data?.time ?? 0),
     night = time % day < 6 * 3600 || time % day >= 18 * 3600;
   const Weather = [
@@ -896,8 +1057,69 @@ function App() {
           </div>
           <div className="daypart glass">
             <Moon size={13} />
-            {data.part} · {data.moon.name}
+            {overview
+              ? "Aerial overview · Pinch or scroll to zoom · Select a region"
+              : `${data.part} · ${data.moon.name}`}
           </div>
+          {region === "village" && !overview && data.village && (
+            <button
+              className="village-pill glass"
+              aria-label="Timberedge details"
+              onClick={() => show("Village")}
+            >
+              <Home size={14} />
+              <span>
+                {data.village.name} · {data.village.population} villagers
+              </span>
+            </button>
+          )}
+          {overview &&
+            overview
+              .filter((m) => m.visible)
+              .map((m) => (
+                <button
+                  key={m.id}
+                  className={`overview-tag glass ${m.id}`}
+                  style={{ left: m.x, top: m.y }}
+                  onClick={() =>
+                    m.id === "jungle"
+                      ? goJungle()
+                      : m.id === "village"
+                        ? goVillage()
+                        : goTown()
+                  }
+                >
+                  <strong>{m.label}</strong>
+                  <small>{m.sub}</small>
+                </button>
+              ))}
+          {townSoon && (
+            <div className="town-soon glass" role="status" aria-live="polite">
+              <div className="town-soon-head">
+                <Building2 size={18} />
+                <strong>Town · Coming Soon</strong>
+                <button
+                  className="town-close"
+                  aria-label="Dismiss Town notice"
+                  onClick={() => setTownSoon(false)}
+                >
+                  <X size={16} />
+                </button>
+              </div>
+              <p>
+                A larger human settlement is planned east of Timberedge. Right
+                now the ground is surveyed while Timberedge Village takes root.
+              </p>
+              <div className="town-soon-actions">
+                <button className="town-btn" onClick={goVillage}>
+                  Visit Village
+                </button>
+                <button className="town-btn" onClick={goJungle}>
+                  Back to Jungle
+                </button>
+              </div>
+            </div>
+          )}
           {!!data.gifts && (
             <a className="letterbox glass" href="/gifts">
               <Mail size={15} />
@@ -925,7 +1147,8 @@ function App() {
                   sound.current = null;
                 } else {
                   sound.current = ambience();
-                  sound.current.update(data, a);
+                  const fa = data.animals.find((v) => v.id === a.id);
+                  if (fa) sound.current.update(data, fa);
                 }
                 setAudio(!audio);
               }}
@@ -968,7 +1191,7 @@ function App() {
                   {a.name} {a.female ? <Venus /> : <Mars />}
                 </strong>
                 <span className="caption">
-                  {a.kind} <i /> {free ? "Free camera" : a.doing || a.act}
+                  {subjectKind(a)} <i /> {free ? "Free camera" : a.doing || a.act}
                 </span>
               </span>
             </button>
@@ -999,6 +1222,26 @@ function App() {
             ))}
           </nav>
           <div className="camera">
+            <div className="glass regions" aria-label="World regions">
+              <Button
+                name="Jungle"
+                icon={Trees}
+                active={!overview && region === "jungle"}
+                click={goJungle}
+              />
+              <Button
+                name="Village"
+                icon={Home}
+                active={!overview && region === "village"}
+                click={goVillage}
+              />
+              <Button
+                name="Town"
+                icon={Building2}
+                active={!overview && region === "town"}
+                click={goTown}
+              />
+            </div>
             <div className="glass zoom">
               <Button
                 name="Zoom in"
@@ -1014,18 +1257,25 @@ function App() {
             <Button
               name="Aerial view"
               icon={ScanEye}
-              click={() => viewer.current?.aerial()}
+              active={!!overview}
+              click={() => {
+                setTownSoon(false);
+                viewer.current?.aerial();
+              }}
             />
             <Button
               name={"Center on " + a.name}
               icon={LocateFixed}
-              click={() => select(a.id)}
+              click={() => {
+                setRegion(isHuman(a) ? "village" : "jungle");
+                select(a.id);
+              }}
             />
             {a.id !== data.fox && (
               <Button
                 name="Return to fox"
                 icon={PawPrint}
-                click={() => select(data.fox)}
+                click={goJungle}
               />
             )}
           </div>
@@ -1043,6 +1293,7 @@ function App() {
               go={(pt) => {
                 viewer.current?.go(pt);
                 setFree(true);
+                setTownSoon(false);
                 setPanel("");
               }}
               close={() => setPanel("")}

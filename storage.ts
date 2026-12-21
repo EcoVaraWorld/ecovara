@@ -56,7 +56,7 @@ export class Store {
     const row = this.db.prepare("select json from state where id=1").get();
     if (!row) return create(seed, origin);
     const s = JSON.parse(String(row.json));
-    if (s.version !== 1)
+    if (s.version !== 1 && s.version !== 2)
       throw Error("Unrecognized world version. Save left intact.");
     return hydrate(s);
   }
@@ -87,7 +87,9 @@ export class Store {
     ].slice(0, 60);
   }
   replace(w: World, e: Entry, line: string) {
-    const a = w.animals.find((a) => a.id === e.id);
+    const a =
+      w.animals.find((a) => a.id === e.id) ??
+      w.humans.find((h) => h.id === e.id);
     if (a && a.thoughtAt === e.at) a.thought = line;
     e.text = line;
     this.db.prepare("UPDATE diary SET text=? WHERE key=?").run(line, +e.key);

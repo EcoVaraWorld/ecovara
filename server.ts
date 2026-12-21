@@ -11,6 +11,7 @@ import { tick, snapshot, type World } from "./world/sim";
 import { day } from "./world/species";
 import { part, moon, tide, sleepTime } from "./world/cycle";
 import { places, placeIds, offTrack, landmarkKeys } from "./world/places";
+import { villagePlaceIds, villagePlaces, villageStockCaps } from "./world/village";
 import {
   GIFT,
   POST,
@@ -662,6 +663,32 @@ const server = createServer(async (req, res) => {
           tidal: !!offTrack[k].tidal,
           here: k === "pools" ? t.pools : true,
         })),
+        villagePlaces: villagePlaceIds.map((id) => ({
+          id,
+          name: villagePlaces[id].name,
+          does: villagePlaces[id].does,
+          doing: villagePlaces[id].doing,
+          done: villagePlaces[id].done,
+          shelter: !!villagePlaces[id].shelter,
+          look: villagePlaces[id].look,
+        })),
+      },
+      publicCache,
+    );
+  }
+  if (path === "/api/village") {
+    return json(
+      res,
+      200,
+      {
+        name: w.village.name,
+        center: w.village.center,
+        stock: w.village.stock,
+        caps: villageStockCaps(w.village),
+        buildings: w.village.buildings,
+        nodes: w.village.nodes,
+        places: villagePlaceIds.map((id) => villagePlaces[id]),
+        humans: w.humans.filter((h) => h.dead === undefined),
       },
       publicCache,
     );
@@ -670,10 +697,21 @@ const server = createServer(async (req, res) => {
     return json(
       res,
       200,
-      w.animals
-        .filter((a) => a.dead !== undefined)
-        .map(({ id, kind, name, dead, born, cause }) => ({ id, kind, name, dead, born, cause }))
-        .reverse(),
+      [
+        ...w.animals
+          .filter((a) => a.dead !== undefined)
+          .map(({ id, kind, name, dead, born, cause }) => ({ id, kind, name, dead, born, cause })),
+        ...w.humans
+          .filter((h) => h.dead !== undefined)
+          .map(({ id, role, name, dead, born, cause }) => ({
+            id,
+            kind: "Villager · " + role,
+            name,
+            dead,
+            born,
+            cause,
+          })),
+      ].sort((a, b) => (b.dead ?? 0) - (a.dead ?? 0)),
       publicCache,
     );
   if (path === "/api/diary") {
@@ -787,21 +825,32 @@ const server = createServer(async (req, res) => {
   }
   const match = path.match(/^\/api\/entities\/(\d+)(?:\/(diary|memories|family))?$/);
   const a = match ? w.animals.find((a) => a.id === +match[1]) : null;
-  if (!match || !a) return fail(res);
+  const h = match && !a ? w.humans.find((hm) => hm.id === +match[1]) : null;
+  const target = a ?? h;
+  if (!match || !target) return fail(res);
   const data =
     match[2] === "diary"
-      ? store.diary(w, a.id, Number(url.searchParams.get("before") || Infinity))
+      ? store.diary(w, target.id, Number(url.searchParams.get("before") || Infinity))
       : match[2] === "memories"
-        ? a.memory
+        ? target.memory
         : match[2] === "family"
-          ? w.animals.filter(
-              (b) =>
-                a.parents.includes(b.id) ||
-                b.parents.includes(a.id) ||
-                b.id === a.id ||
-                b.parents.some((id) => a.parents.includes(id)),
-            )
-          : a;
+          ? a
+            ? w.animals.filter(
+                (b) =>
+                  a.parents.includes(b.id) ||
+                  b.parents.includes(a.id) ||
+                  b.id === a.id ||
+                  b.parents.some((id) => a.parents.includes(id)),
+              )
+            : w.humans.filter(
+                (b) =>
+                  h!.parents.includes(b.id) ||
+                  b.parents.includes(h!.id) ||
+                  b.id === h!.id ||
+                  b.id === h!.partner ||
+                  b.parents.some((id) => h!.parents.includes(id)),
+              )
+          : target;
   return json(res, 200, data, publicCache);
 });
 
@@ -871,7 +920,10 @@ function docsPage() {
 
 <h2>The island</h2>
 <p>The island runs in one process beside one SQLite file. The world is a pure function of its seed and its clock: no wall-clock reads, no random numbers, so the server and every viewer work out the same island separately and agree. A save is the whole world; loading it and ticking forward deep-equals an unsaved run.</p>
-<p>Nine places sit on the map: Sunleaf Hollow, Bamboo Bend, Reed Marsh, Fig Grove, Lotus Pool, Turtle Cove, Salt Lick Cafe, Falls Shed and The Post. Twelve tracks join them, the longest walk a little over three minutes. Seven landmarks lie off the tracks: the old orchard, the beehives, the cairn, the boat, the wall, the bench and the tidal rock pools.</p>
+<p>Nine places sit in the jungle: Sunleaf Hollow, Bamboo Bend, Hilltop Lookout, Lotus Pool, Falls Shed, Salt Lick Cafe, Lotus Jetty, Turtle Cove and The Post Office. Twelve tracks join them, the longest walk a little over three minutes. Seven landmarks lie off the tracks: the old orchard, the beehives, the cairn, the beached boat, the old wall, the bench above the shore and the tidal rock pools.</p>
+
+<h2>The village</h2>
+<p>At the eastern edge of the forest stands Timberedge, a small settlement of huts, a hearth square, a granary, a timber yard, a stone well, edge gardens and a forest gate looking back toward Salt Lick Cafe. Independent human villagers live here with their own needs, roles, families and diaries: they gather wood, stone, herbs and crops, build and repair huts, keep watch at night and hunt when stores run low, while wildlife flees or raids the gardens.</p>
 
 <h2>A day</h2>
 <p>${who} keeps a day of four short sleeps: 05:30–06:00, 11:30–12:00, 17:30–18:00 and 23:30–00:00. Each is half an hour, and at a sleep the world turns rest round: Rest returns at the rate of all of it in an hour, Comfort at half that, Belly runs at a fifth, water at a thirtieth. ${who} wakes at six.</p>
@@ -924,7 +976,8 @@ const r=await fetch('/api/almanac');if(!r.ok)throw 0;const d=await r.json();
 out.innerHTML='<h2>'+d.clock+' · day '+d.day+'</h2><p>'+d.part+' · weather '+d.weather+' · moon '+d.moon.name+' ('+Math.round(d.moon.illumination*100)+'% lit)</p>'+
 '<p>Tide '+d.tide.direction+', '+d.tide.height.toFixed(2)+' m above mean water'+(d.tide.pools?' · the rock pools are uncovered':'')+'.</p>'+
 '<h2>Places</h2>'+d.places.map(p=>'<div class="card"><strong>'+p.name+'</strong> <span class="tag">'+p.takes+' s</span><span class="tag">rests '+p.rest+' s</span><br><span class="muted">'+p.does+' · '+p.doing+'</span></div>').join('')+
-'<h2>Landmarks</h2>'+d.landmarks.map(l=>'<div class="card"><strong>'+l.name+'</strong> <span class="tag">'+l.base+'</span>'+(l.tidal?'<span class="tag">tidal</span>':'')+(l.here?'':' <span class="tag">under water</span>')+'</div>').join('');
+'<h2>Landmarks</h2>'+d.landmarks.map(l=>'<div class="card"><strong>'+l.name+'</strong> <span class="tag">'+l.base+'</span>'+(l.tidal?'<span class="tag">tidal</span>':'')+(l.here?'':' <span class="tag">under water</span>')+'</div>').join('')+
+'<h2>Village places (Timberedge)</h2>'+(d.villagePlaces||[]).map(p=>'<div class="card"><strong>'+p.name+'</strong>'+(p.shelter?' <span class="tag">shelter</span>':'')+'<br><span class="muted">'+p.does+' · '+p.doing+'</span></div>').join('');
 }catch{out.innerHTML='<p>The almanac could not be reached. Try again in a moment.</p>'}}
 go();setInterval(go,10000);`,
   );
