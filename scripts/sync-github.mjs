@@ -191,7 +191,7 @@ async function verifyRemote(pat, localHead) {
     });
   }
   for (const msg of scanIssues) issues.push(`remote content: ${msg}`);
-  for (const mustBeGone of ["deploy/LIVE.md", "FENN.md", ".env"]) {
+  for (const mustBeGone of ["PROJECT.md", "deploy/LIVE.md", "FENN.md", ".env"]) {
     if (remoteSet.has(mustBeGone)) issues.push(`remote contains local-only file: ${mustBeGone}`);
   }
 

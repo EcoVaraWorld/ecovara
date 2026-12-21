@@ -56,7 +56,7 @@ rmSync(tgz, { force: true });
 const tar = process.platform === "win32" ? "tar.exe" : "tar";
 const excludes = [
   "./node_modules", "./dist", "./data", "./backups", "./test-results", "./.env",
-  "./.git", "./.github", "./deploy/LIVE.md", "./FENN.md", "./Pictures logos", "./*.log", "./*.tgz",
+  "./.git", "./.github", "./PROJECT.md", "./deploy/LIVE.md", "./FENN.md", "./Pictures logos", "./*.log", "./*.tgz",
 ];
 const pack = spawnSync(tar, ["-czf", tgz, ...excludes.flatMap((e) => ["--exclude", e]), "."], {
   cwd: ROOT,

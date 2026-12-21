@@ -8,6 +8,7 @@ test-results/
 *.tgz
 
 # local-only — never publish
+PROJECT.md
 deploy/LIVE.md
 FENN.md
 Pictures logos/desktop.ini

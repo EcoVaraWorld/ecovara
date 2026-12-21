@@ -11,6 +11,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 // Anything matching these may never enter the public repository.
 const FORBIDDEN_PATHS = [
+  /^PROJECT\.md$/i,
   /^deploy\/LIVE\.md$/i,
   /^FENN\.md$/i,
   /^\.env$/i,
@@ -67,6 +68,7 @@ const REQUIRED_IGNORES = [
   "test-results/",
   "deploy/LIVE.md",
   "FENN.md",
+  "PROJECT.md",
 ];
 
 export function isBinaryName(path) {
@@ -198,7 +200,7 @@ export function runCheck({ ref = "index" } = {}) {
   for (const req of REQUIRED_FILES) {
     if (!fileSet.has(req)) issues.push(`required public file missing: ${req}`);
   }
-  for (const forbid of ["deploy/LIVE.md", "FENN.md", ".env"]) {
+  for (const forbid of ["PROJECT.md", "deploy/LIVE.md", "FENN.md", ".env"]) {
     if (fileSet.has(forbid)) issues.push(`local-only file is in the tree: ${forbid}`);
   }
 
