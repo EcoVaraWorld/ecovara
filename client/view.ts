@@ -43,6 +43,7 @@ export function mount(
   release: () => void,
   onOverview?: (markers: OverviewMarker[] | null) => void,
   onOverlay?: (overlay: WorldOverlay) => void,
+  onSelectBuilding?: (id: string) => void,
 ) {
   const scene = new T.Scene(),
     camera = new T.PerspectiveCamera(45, 1, 0.04, 900);
@@ -286,6 +287,8 @@ void main(){
   const current = new Map<number, Visible>(),
     currentHumans = new Map<number, VisibleHuman>();
   const hits: { id: number; x: number; y: number; r: number; d: number }[] = [];
+  const buildingHits: { id: string; x: number; y: number; r: number; d: number }[] = [];
+  let selectedBuildingId: string | null = null;
   function resize() {
     camera.aspect = canvas.clientWidth / canvas.clientHeight;
     camera.fov = camera.aspect < 0.85 ? 59 : 45;
@@ -352,7 +355,14 @@ void main(){
       const a = hits
         .filter((h) => Math.hypot(h.x - e.clientX, h.y - e.clientY) < h.r)
         .sort((a, b) => a.d - b.d)[0];
-      if (a) select(a.id);
+      if (a) {
+        select(a.id);
+      } else if (onSelectBuilding) {
+        const b = buildingHits
+          .filter((h) => Math.hypot(h.x - e.clientX, h.y - e.clientY) < h.r)
+          .sort((a, b) => a.d - b.d)[0];
+        if (b) onSelectBuilding(b.id);
+      }
     }
   };
   canvas.onpointercancel = () => {
@@ -637,9 +647,25 @@ void main(){
     shade.reset();
     fruit.reset();
     hits.length = 0;
-    if (snapshot.village)
-      drawVillage(villageBatch, fx, snapshot.village, t, daylight);
+    buildingHits.length = 0;
     const screen = new T.Vector3();
+    if (snapshot.village) {
+      drawVillage(villageBatch, fx, snapshot.village, t, daylight, selectedBuildingId);
+      for (const bld of snapshot.village.buildings) {
+        const by = ground(bld.at.x, bld.at.z);
+        const distance = screen.set(bld.at.x, by + 1.1, bld.at.z).distanceTo(camera.position);
+        screen.project(camera);
+        if (distance < 95 && screen.z < 1 && Math.abs(screen.x) <= 1.2 && Math.abs(screen.y) <= 1.2) {
+          buildingHits.push({
+            id: bld.id,
+            x: (screen.x + 1) * innerWidth * 0.5,
+            y: (1 - screen.y) * innerHeight * 0.5,
+            r: clamp((innerHeight * 1.9) / Math.max(4, distance), 20, 145),
+            d: distance,
+          });
+        }
+      }
+    }
     const wantOverlay = !!onOverlay && ms - lastOverlay > 90;
     const bubbles: (ProjectedBubble & { d: number })[] = [];
     for (const c of snapshot.carcasses ?? [])
@@ -833,6 +859,105 @@ void main(){
       });
       drawHuman(humans, h, y, t, snapshot.time, distance < 19);
       shade.add("round", "#202817", h.x, y + 0.017, h.z, 0.36, 0.05, 0.42, 0, h.angle);
+      if (distance < 34) {
+        if ((h.act === "Chopping" || h.act === "Building" || h.act === "Quarrying") && !h.moving) {
+          const swingBeat = Math.max(0, Math.sin(t * 7 + h.id));
+          if (swingBeat > 0.35) {
+            const chipColor =
+              h.act === "Chopping"
+                ? "#d6a45e"
+                : h.act === "Quarrying"
+                  ? "#a8ada6"
+                  : "#eed49a";
+            for (let k = 0; k < 3; k++) {
+              const burst = ((t * 3.5 + k * 0.33 + h.id) % 1);
+              fx.add(
+                "box",
+                chipColor,
+                h.x + Math.sin(h.angle + k - 1) * (0.45 + burst * 0.45),
+                y + 0.72 + Math.sin(burst * PI) * 0.35,
+                h.z + Math.cos(h.angle + k - 1) * (0.45 + burst * 0.45),
+                0.06,
+                0.04,
+                0.04,
+                burst * 3,
+                k,
+              );
+            }
+          }
+        } else if (h.act === "Tending" && !h.moving) {
+          const drop = (t * 2.2 + h.id) % 1;
+          fx.add(
+            "ball",
+            "#a4de77",
+            h.x + Math.sin(h.angle) * 0.45,
+            y + 0.35 + drop * 0.35,
+            h.z + Math.cos(h.angle) * 0.45,
+            0.05,
+            0.05,
+            0.05,
+          );
+        } else if (h.act === "Hunting" && h.moving) {
+          const dash = (t * 2.5 + h.id) % 1;
+          fx.add(
+            "ball",
+            "#b99867",
+            h.x - Math.sin(h.angle) * (0.3 + dash * 0.5),
+            y + 0.06 + dash * 0.2,
+            h.z - Math.cos(h.angle) * (0.3 + dash * 0.5),
+            0.07,
+            0.05,
+            0.07,
+          );
+        }
+      }
+      if (
+        wantOverlay &&
+        distance < 38 &&
+        Math.abs(screen.x) < 0.92 &&
+        Math.abs(screen.y) < 0.88 &&
+        screen.z < 1 &&
+        !(follow && h.id === focus)
+      ) {
+        const recentHumanText =
+          h.thought &&
+          h.thoughtAt != null &&
+          snapshot.time - h.thoughtAt < 14
+            ? h.thought
+            : ["Chopping", "Quarrying", "Building", "Tending", "Hunting", "Carrying", "Defending"].includes(h.act)
+              ? h.doing || h.act
+              : "";
+        if (recentHumanText) {
+          const headScreen = new T.Vector3(h.x, y + 1.9, h.z).project(camera);
+          const bx = (headScreen.x + 1) * innerWidth * 0.5,
+            by = (1 - headScreen.y) * innerHeight * 0.5;
+          const inHudMargin =
+            by < 118 ||
+            by > innerHeight - 110 ||
+            bx < 95 ||
+            bx > innerWidth - 95 ||
+            (bx < 425 && by < 155);
+          if (!inHudMargin && headScreen.z < 1) {
+            bubbles.push({
+              id: h.id,
+              name: h.name,
+              kind: h.role,
+              text: recentHumanText,
+              x: bx,
+              y: by,
+              drama:
+                h.act === "Hunting" || h.act === "Chopping"
+                  ? "hunt"
+                  : h.act === "Defending"
+                    ? "alarm"
+                    : h.act === "Building" || h.act === "Tending"
+                      ? "eat"
+                      : undefined,
+              d: distance,
+            });
+          }
+        }
+      }
       if (zoom > 24)
         fx.add(
           "ball",
@@ -984,9 +1109,17 @@ void main(){
         lastOverviewEmit = ms;
         wasOverview = true;
         const proj = new T.Vector3();
+        const builtCount = (snapshot.village?.buildings ?? []).filter((b) => b.built).length;
+        const totalBuildings = (snapshot.village?.buildings ?? []).length;
         const regionPts: [OverviewMarker["id"], string, string, number, number][] = [
           ["jungle", "Jungle", "26 species · Ember", 0, 10],
-          ["village", "Timberedge Village", `${snapshot.village?.population ?? 8} villagers`, villageCenter.x, villageCenter.z],
+          [
+            "village",
+            "Timberedge Village",
+            `${builtCount}/${totalBuildings} built · ${snapshot.village?.population ?? 8} villagers`,
+            villageCenter.x,
+            villageCenter.z,
+          ],
           ["town", "Town", "Coming soon", townCenter.x, townCenter.z],
         ];
         onOverview(
@@ -1038,8 +1171,18 @@ void main(){
         }
       }
       bubbles.sort((u, v) => u.d - v.d);
+      const shownBubbles = bubbles.slice(0, 4).map(({ d: _d, ...b }) => b);
+      for (let i = 0; i < shownBubbles.length; i++) {
+        for (let j = 0; j < i; j++) {
+          const prev = shownBubbles[j],
+            cur = shownBubbles[i];
+          if (Math.abs(prev.x - cur.x) < 165 && Math.abs(prev.y - cur.y) < 54) {
+            cur.y = Math.max(120, prev.y - 58);
+          }
+        }
+      }
       onOverlay!({
-        bubbles: bubbles.slice(0, 4).map(({ d: _d, ...b }) => b),
+        bubbles: shownBubbles,
         places: projectedPlaces.slice(0, 6),
         zoom,
       });
@@ -1108,6 +1251,9 @@ void main(){
     },
     overviewMode() {
       return zoom >= 68;
+    },
+    setSelectedBuilding(id: string | null) {
+      selectedBuildingId = id;
     },
   };
 }

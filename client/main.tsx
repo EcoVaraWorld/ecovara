@@ -65,6 +65,7 @@ import {
 } from "../world/species";
 import type { Animal, Snapshot, Entry, Visible, VisibleHuman } from "../world/sim";
 import { places } from "../world/places";
+import type { VillageBuilding } from "../world/village";
 import { villagePlaceList, villagePlaces } from "../world/village";
 import { ambience } from "./sound";
 type AiStatus = {
@@ -124,7 +125,7 @@ const roadmap: { title: string; note: string; done: boolean }[] = [
   },
   {
     title: "Village",
-    note: "Timberedge takes root at the forest's edge with independent villagers, huts, stores and gathering.",
+    note: "Timberedge rises from a pioneer hearth & hut — woodcutters fell trees, farmers tend crops, builders raise structures & hunters roam the forest edge.",
     done: true,
   },
   {
@@ -430,12 +431,21 @@ function MapView({
     </>
   );
 }
+function buildingStage(b: VillageBuilding) {
+  if (b.built) return `${Math.round(b.hp)}% sound`;
+  const pct = Math.round(b.progress);
+  if (pct < 15) return `Staked · ${pct}%`;
+  if (pct < 45) return `Framing · ${pct}%`;
+  if (pct < 75) return `Walls rising · ${pct}%`;
+  return `Thatching roof · ${pct}%`;
+}
 function Details({
   tab,
   a,
   data,
   select,
   go,
+  inspectBuilding,
   close,
 }: {
   tab: string;
@@ -443,6 +453,7 @@ function Details({
   data: Data;
   select: (n: number) => void;
   go: (pt: { x: number; z: number }) => void;
+  inspectBuilding: (id: string) => void;
   close: () => void;
 }) {
   const foxNow = data.animals.find((b) => b.id === data.fox)?.name ?? "The fox";
@@ -716,63 +727,80 @@ function Details({
             })}
           </>
         )}
-        {tab === "Village" && data.village && (
-          <>
-            <p>
-              <strong>{data.village.name}</strong> at the eastern forest edge ·{" "}
-              {data.village.population} villagers ·{" "}
-              {data.village.guarded ? "Gate guarded" : "Gate unguarded"}
-            </p>
-            <button className="row" onClick={() => go(data.village.center)}>
-              <Home size={17} />
-              Visit Hearth Square
-              <ChevronRight />
-            </button>
-            <h4>Stores</h4>
-            <div className="stock-grid">
-              {(
-                [
-                  ["Food", data.village.stock.food, data.village.caps.food],
-                  ["Wood", data.village.stock.wood, data.village.caps.wood],
-                  ["Stone", data.village.stock.stone, data.village.caps.stone],
-                  ["Water", data.village.stock.water, data.village.caps.water],
-                  ["Herbs", data.village.stock.herbs, data.village.caps.herbs],
-                ] as const
-              ).map(([label, val, cap]) => (
-                <div key={label} className="stock-pill">
-                  <span>{label}</span>
-                  <strong>
-                    {Math.round(val)}/{cap}
-                  </strong>
-                </div>
-              ))}
-            </div>
-            <h4>Villagers</h4>
-            {(data.humans ?? []).map((h) => (
-              <button
-                key={h.id}
-                className="row"
-                onClick={() => select(h.id)}
-              >
-                <span>
-                  {h.name} · <small>{h.role}</small>
-                </span>
-                <small>{h.doing || h.act}</small>
-                {a.id === h.id ? <Check /> : <ChevronRight />}
-              </button>
-            ))}
-            <h4>Buildings</h4>
-            {data.village.buildings.map((b) => (
-              <button key={b.id} className="row" onClick={() => go(b.at)}>
-                {b.name}
-                <small>
-                  {b.built ? `${Math.round(b.hp)}% sound` : `Building ${Math.round(b.progress)}%`}
-                </small>
+        {tab === "Village" && data.village && (() => {
+          const v = data.village;
+          const builtCount = v.buildings.filter((b) => b.built).length;
+          const crops = v.nodes.filter((n) => n.kind === "crops");
+          const ripeCrops = crops.filter((n) => n.amount >= n.max).length;
+          const treesStanding = v.nodes.filter((n) => n.kind === "wood" && n.amount >= 4).length;
+          const totalTrees = v.nodes.filter((n) => n.kind === "wood").length;
+          const sortedBuildings = [...v.buildings].sort((x, y) => Number(x.built) - Number(y.built));
+          return (
+            <>
+              <p>
+                <strong>{v.name}</strong> at the eastern forest edge ·{" "}
+                {v.population} villagers · {builtCount}/{v.buildings.length} built ·{" "}
+                {v.guarded ? "Gate guarded" : "Gate unguarded"}
+              </p>
+              <button className="row" onClick={() => go(v.center)}>
+                <Home size={17} />
+                Visit Hearth Square
                 <ChevronRight />
               </button>
-            ))}
-          </>
-        )}
+              <p className="muted">
+                {treesStanding}/{totalTrees} timber trees standing · {ripeCrops}/{crops.length} crop plots ripe
+              </p>
+              <h4>Stores</h4>
+              <div className="stock-grid">
+                {(
+                  [
+                    ["Food", v.stock.food, v.caps.food],
+                    ["Wood", v.stock.wood, v.caps.wood],
+                    ["Stone", v.stock.stone, v.caps.stone],
+                    ["Water", v.stock.water, v.caps.water],
+                    ["Herbs", v.stock.herbs, v.caps.herbs],
+                  ] as const
+                ).map(([label, val, cap]) => (
+                  <div key={label} className="stock-pill">
+                    <span>{label}</span>
+                    <strong>
+                      {Math.round(val)}/{cap}
+                    </strong>
+                  </div>
+                ))}
+              </div>
+              <h4>Buildings ({builtCount}/{v.buildings.length})</h4>
+              {sortedBuildings.map((b) => (
+                <button key={b.id} className="row build-row" onClick={() => inspectBuilding(b.id)}>
+                  <div className="build-meta">
+                    <span>{b.name}</span>
+                    {!b.built && (
+                      <div className="build-bar" aria-hidden="true">
+                        <span style={{ width: `${Math.max(4, Math.min(100, b.progress))}%` }} />
+                      </div>
+                    )}
+                  </div>
+                  <small>{buildingStage(b)}</small>
+                  <ChevronRight />
+                </button>
+              ))}
+              <h4>Villagers ({v.population})</h4>
+              {(data.humans ?? []).map((h) => (
+                <button
+                  key={h.id}
+                  className="row"
+                  onClick={() => select(h.id)}
+                >
+                  <span>
+                    {h.name} · <small>{h.role}</small>
+                  </span>
+                  <small>{h.doing || h.act}</small>
+                  {a.id === h.id ? <Check /> : <ChevronRight />}
+                </button>
+              ))}
+            </>
+          );
+        })()}
         {tab === "Roadmap" && (
           <>
             <p className="roadmap-lede">
@@ -820,7 +848,10 @@ function Details({
             ? Math.round((data.forage.ready / data.forage.total) * 100)
             : 100;
           const feed = data.feed ?? [];
-          const livingIds = new Set(data.animals.map((b) => b.id));
+          const livingIds = new Set([
+            ...data.animals.map((b) => b.id),
+            ...(data.humans ?? []).map((h) => h.id),
+          ]);
           return (
             <>
               <div className="pulse-grid">
@@ -1159,6 +1190,7 @@ function App() {
     [free, setFree] = useState(false),
     [region, setRegion] = useState<"jungle" | "village" | "town">("jungle"),
     [townSoon, setTownSoon] = useState(false),
+    [selectedBuildingId, setSelectedBuildingId] = useState<string | null>(null),
     [overview, setOverview] = useState<OverviewMarker[] | null>(null),
     [audio, setAudio] = useState(false),
     [offline, disconnect] = useState(false),
@@ -1219,15 +1251,29 @@ function App() {
     viewer.current?.track(n);
     setFree(false);
     setTownSoon(false);
+    setSelectedBuildingId(null);
     if (dataRef.current)
       setRegion(
         (dataRef.current.humans ?? []).some((h) => h.id === n) ? "village" : "jungle",
       );
     setPanel("");
   }
+  function inspectBuilding(bid: string) {
+    const b = dataRef.current?.village?.buildings.find((x) => x.id === bid);
+    setSelectedBuildingId(bid);
+    setRegion("village");
+    setTownSoon(false);
+    setFree(true);
+    setPanel("");
+    if (b) viewer.current?.go(b.at, 14, 0.44, 0.25);
+  }
+  useEffect(() => {
+    viewer.current?.setSelectedBuilding(selectedBuildingId);
+  }, [selectedBuildingId]);
   function goJungle() {
     setRegion("jungle");
     setTownSoon(false);
+    setSelectedBuildingId(null);
     setPanel("");
     if (data) select(data.fox);
   }
@@ -1235,6 +1281,7 @@ function App() {
     if (!data?.village) return;
     setRegion("village");
     setTownSoon(false);
+    setSelectedBuildingId(null);
     setFree(true);
     setPanel("");
     viewer.current?.go(data.village.center, 24, 0.44, 0.25);
@@ -1242,6 +1289,7 @@ function App() {
   function goTown() {
     setRegion("town");
     setFree(true);
+    setSelectedBuildingId(null);
     setPanel("");
     setTownSoon(true);
     viewer.current?.go(townCenter, 22, 0.42, 0.22);
@@ -1257,6 +1305,7 @@ function App() {
         () => setFree(true),
         setOverview,
         setOverlay,
+        inspectBuilding,
       );
     } catch (e) {
       console.error(e);
@@ -1286,6 +1335,7 @@ function App() {
       if (e.key === "Escape") {
         setPanel("");
         setTownSoon(false);
+        setSelectedBuildingId(null);
       }
     };
     document.addEventListener("keydown", key);
@@ -1385,10 +1435,54 @@ function App() {
             >
               <Home size={14} />
               <span>
-                {data.village.name} · {data.village.population} villagers
+                {data.village.name} ·{" "}
+                {data.village.buildings.filter((b) => b.built).length}/{data.village.buildings.length} built ·{" "}
+                {data.village.population} villagers
               </span>
             </button>
           )}
+          {selectedBuildingId && data.village && (() => {
+            const bld = data.village.buildings.find((b) => b.id === selectedBuildingId);
+            if (!bld) return null;
+            const residents = (data.humans ?? []).filter(
+              (h) => h.homeHut === bld.id || (bld.kind === "workshop" && h.role === "builder"),
+            );
+            return (
+              <div className="building-inspector glass" role="region" aria-label={bld.name}>
+                <div className="town-soon-head">
+                  <Home size={17} />
+                  <strong>{bld.name}</strong>
+                  <button
+                    className="town-close"
+                    aria-label="Close building inspector"
+                    onClick={() => setSelectedBuildingId(null)}
+                  >
+                    <X size={15} />
+                  </button>
+                </div>
+                <div className="building-status">
+                  <span>{buildingStage(bld)}</span>
+                  {bld.woodNeed != null && (
+                    <small>
+                      Wood {bld.woodDone ?? 0}/{bld.woodNeed} · Stone {bld.stoneDone ?? 0}/{bld.stoneNeed ?? 4}
+                    </small>
+                  )}
+                </div>
+                <div className="build-bar" aria-hidden="true">
+                  <span style={{ width: `${Math.max(4, Math.min(100, bld.built ? bld.hp : bld.progress))}%` }} />
+                </div>
+                {residents.length > 0 && (
+                  <div className="building-links">
+                    {residents.map((r) => (
+                      <button key={r.id} className="town-btn" onClick={() => select(r.id)}>
+                        {r.name} · {r.doing || r.act}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
           {overview &&
             overview
               .filter((m) => m.visible)
@@ -1544,7 +1638,9 @@ function App() {
                 type="button"
                 className="live-toast-go"
                 onClick={() => {
-                  const alive = data.animals.some((x) => x.id === toast.id);
+                  const alive =
+                    data.animals.some((x) => x.id === toast.id) ||
+                    (data.humans ?? []).some((x) => x.id === toast.id);
                   if (alive) select(toast.id);
                   else if (toast.x != null && toast.z != null) {
                     viewer.current?.go({ x: toast.x, z: toast.z });
@@ -1647,6 +1743,7 @@ function App() {
               data={data}
               a={a}
               select={select}
+              inspectBuilding={inspectBuilding}
               go={(pt) => {
                 viewer.current?.go(pt);
                 setFree(true);

@@ -121,7 +121,9 @@ export type BuildingKind =
   | "workshop"
   | "well"
   | "gate"
-  | "hut";
+  | "hut"
+  | "smokehouse"
+  | "watchtower";
 
 export type VillageBuilding = {
   id: string;
@@ -134,6 +136,10 @@ export type VillageBuilding = {
   hp: number;
   maxHp: number;
   shelter: boolean;
+  woodNeed?: number;
+  stoneNeed?: number;
+  woodDone?: number;
+  stoneDone?: number;
 };
 
 export type ResourceKind = "wood" | "stone" | "herbs" | "crops";
@@ -182,14 +188,14 @@ const NODE_SEEDS: { kind: ResourceKind; pts: [number, number][]; max: number }[]
     kind: "wood",
     max: 8,
     pts: [
-      [61, 22],
-      [59, 28],
-      [58, 36],
-      [61, 44],
-      [65, 50],
-      [70, 17],
-      [66, 20],
-      [73, 55],
+      [69, 21],
+      [67, 36],
+      [69, 43],
+      [79, 51],
+      [94, 49],
+      [98, 23],
+      [85, 17],
+      [75, 18],
     ],
   },
   {
@@ -221,6 +227,8 @@ function landSpot(pt: Point): Point {
 }
 
 export function createVillage(seed: string): VillageState {
+  // Timberedge starts from pioneer roots: only the central Hearth and one shelter
+  // are standing initially; the remaining village rises step-by-step on screen.
   const buildings: VillageBuilding[] = [
     {
       id: "hearth",
@@ -233,54 +241,10 @@ export function createVillage(seed: string): VillageState {
       hp: 100,
       maxHp: 100,
       shelter: false,
-    },
-    {
-      id: "granary",
-      kind: "granary",
-      name: "Village Granary",
-      at: p(77, 30),
-      angle: 0.25,
-      built: true,
-      progress: 100,
-      hp: 100,
-      maxHp: 100,
-      shelter: true,
-    },
-    {
-      id: "workshop",
-      kind: "workshop",
-      name: "Timber Yard",
-      at: p(74, 40),
-      angle: -0.3,
-      built: true,
-      progress: 100,
-      hp: 100,
-      maxHp: 100,
-      shelter: true,
-    },
-    {
-      id: "well",
-      kind: "well",
-      name: "Stone Well",
-      at: p(88, 25),
-      angle: 0.1,
-      built: true,
-      progress: 100,
-      hp: 100,
-      maxHp: 100,
-      shelter: false,
-    },
-    {
-      id: "gate",
-      kind: "gate",
-      name: "Forest Gate",
-      at: p(68, 31),
-      angle: 1.32,
-      built: true,
-      progress: 100,
-      hp: 100,
-      maxHp: 100,
-      shelter: true,
+      woodNeed: 4,
+      stoneNeed: 6,
+      woodDone: 4,
+      stoneDone: 6,
     },
     {
       id: "hut-1",
@@ -293,6 +257,74 @@ export function createVillage(seed: string): VillageState {
       hp: 100,
       maxHp: 100,
       shelter: true,
+      woodNeed: 10,
+      stoneNeed: 5,
+      woodDone: 10,
+      stoneDone: 5,
+    },
+    {
+      id: "granary",
+      kind: "granary",
+      name: "Village Granary",
+      at: p(77, 30),
+      angle: 0.25,
+      built: false,
+      progress: 40,
+      hp: 40,
+      maxHp: 100,
+      shelter: false,
+      woodNeed: 8,
+      stoneNeed: 4,
+      woodDone: 3,
+      stoneDone: 2,
+    },
+    {
+      id: "well",
+      kind: "well",
+      name: "Stone Well",
+      at: p(88, 25),
+      angle: 0.1,
+      built: false,
+      progress: 25,
+      hp: 25,
+      maxHp: 100,
+      shelter: false,
+      woodNeed: 4,
+      stoneNeed: 8,
+      woodDone: 1,
+      stoneDone: 2,
+    },
+    {
+      id: "workshop",
+      kind: "workshop",
+      name: "Timber Yard",
+      at: p(74, 40),
+      angle: -0.3,
+      built: false,
+      progress: 15,
+      hp: 15,
+      maxHp: 100,
+      shelter: false,
+      woodNeed: 8,
+      stoneNeed: 4,
+      woodDone: 1,
+      stoneDone: 1,
+    },
+    {
+      id: "gate",
+      kind: "gate",
+      name: "Forest Gate",
+      at: p(68, 31),
+      angle: 1.32,
+      built: false,
+      progress: 0,
+      hp: 0,
+      maxHp: 100,
+      shelter: false,
+      woodNeed: 8,
+      stoneNeed: 4,
+      woodDone: 0,
+      stoneDone: 0,
     },
     {
       id: "hut-2",
@@ -300,11 +332,15 @@ export function createVillage(seed: string): VillageState {
       name: "East Garden Hut",
       at: p(94, 26),
       angle: -0.45,
-      built: true,
-      progress: 100,
-      hp: 100,
+      built: false,
+      progress: 0,
+      hp: 0,
       maxHp: 100,
-      shelter: true,
+      shelter: false,
+      woodNeed: 10,
+      stoneNeed: 5,
+      woodDone: 0,
+      stoneDone: 0,
     },
     {
       id: "hut-3",
@@ -312,11 +348,15 @@ export function createVillage(seed: string): VillageState {
       name: "South Trail Hut",
       at: p(89, 45),
       angle: 2.85,
-      built: true,
-      progress: 100,
-      hp: 100,
+      built: false,
+      progress: 0,
+      hp: 0,
       maxHp: 100,
-      shelter: true,
+      shelter: false,
+      woodNeed: 10,
+      stoneNeed: 5,
+      woodDone: 0,
+      stoneDone: 0,
     },
     {
       id: "hut-4",
@@ -325,10 +365,14 @@ export function createVillage(seed: string): VillageState {
       at: p(75, 47),
       angle: 2.25,
       built: false,
-      progress: 30,
-      hp: 30,
+      progress: 0,
+      hp: 0,
       maxHp: 100,
       shelter: false,
+      woodNeed: 10,
+      stoneNeed: 5,
+      woodDone: 0,
+      stoneDone: 0,
     },
   ];
 
@@ -336,17 +380,20 @@ export function createVillage(seed: string): VillageState {
   for (const group of NODE_SEEDS) {
     group.pts.forEach(([x, z], i) => {
       const at = group.kind === "crops" ? p(x, z) : landSpot(p(x, z));
-      const initial = Math.max(
-        2,
-        Math.round(group.max * (0.75 + 0.25 * hash(seed, group.kind, i))),
-      );
+      const initial =
+        group.kind === "crops"
+          ? Math.max(1, (i * 2 + Math.floor(hash(seed, "crop", i) * 3)) % (group.max + 1))
+          : Math.max(
+              3,
+              Math.round(group.max * (0.72 + 0.28 * hash(seed, group.kind, i))),
+            );
       nodes.push({
         id: `${group.kind}-${i + 1}`,
         kind: group.kind,
         at,
         amount: initial,
         max: group.max,
-        regrowAt: 0,
+        regrowAt: initial < group.max ? 2400 * (i + 1) : 0,
       });
     });
   }
@@ -354,12 +401,54 @@ export function createVillage(seed: string): VillageState {
   return {
     name: "Timberedge",
     center: villageCenter,
-    stock: { food: 48, wood: 30, stone: 18, water: 44, herbs: 12 },
+    stock: { food: 34, wood: 14, stone: 8, water: 36, herbs: 8 },
     buildings,
     nodes,
     lastRaid: -99999,
     lastGuard: -99999,
   };
+}
+
+const EXPANSION_BLUEPRINTS: {
+  id: string;
+  kind: BuildingKind;
+  name: string;
+  at: [number, number];
+  angle: number;
+  woodNeed: number;
+  stoneNeed: number;
+}[] = [
+  { id: "smokehouse", kind: "smokehouse", name: "River Smokehouse", at: [71, 25], angle: 0.6, woodNeed: 10, stoneNeed: 6 },
+  { id: "hut-5", kind: "hut", name: "Oakshade Hut", at: [96, 44], angle: -1.1, woodNeed: 12, stoneNeed: 6 },
+  { id: "watchtower", kind: "watchtower", name: "East Watchtower", at: [99, 29], angle: -1.5, woodNeed: 14, stoneNeed: 7 },
+  { id: "hut-6", kind: "hut", name: "Streamview Hut", at: [69, 49], angle: 1.8, woodNeed: 12, stoneNeed: 6 },
+  { id: "hut-7", kind: "hut", name: "Meadowside Hut", at: [90, 19], angle: -0.7, woodNeed: 12, stoneNeed: 6 },
+];
+
+export function maybeSurveyNextBuilding(v: VillageState, population: number): VillageBuilding | undefined {
+  if (v.buildings.some((b) => !b.built)) return undefined;
+  const maxAllowed = Math.min(11 + Math.max(0, population - 6), 14);
+  if (v.buildings.length >= maxAllowed) return undefined;
+  const next = EXPANSION_BLUEPRINTS.find((bp) => !buildingById(v, bp.id));
+  if (!next) return undefined;
+  const b: VillageBuilding = {
+    id: next.id,
+    kind: next.kind,
+    name: next.name,
+    at: landSpot(p(next.at[0], next.at[1])),
+    angle: next.angle,
+    built: false,
+    progress: 0,
+    hp: 0,
+    maxHp: 100,
+    shelter: false,
+    woodNeed: next.woodNeed,
+    stoneNeed: next.stoneNeed,
+    woodDone: 0,
+    stoneDone: 0,
+  };
+  v.buildings.push(b);
+  return b;
 }
 
 export function inVillage(pt: Point, margin = 0) {
@@ -386,8 +475,8 @@ export function buildingById(v: VillageState, id: string) {
 export function villageStockCaps(v: VillageState) {
   const granary = buildingById(v, "granary");
   const workshop = buildingById(v, "workshop");
-  const gScale = granary?.built ? 0.6 + 0.4 * (granary.hp / granary.maxHp) : 0.4;
-  const wScale = workshop?.built ? 0.6 + 0.4 * (workshop.hp / workshop.maxHp) : 0.4;
+  const gScale = granary?.built ? 0.65 + 0.35 * (granary.hp / granary.maxHp) : 0.65;
+  const wScale = workshop?.built ? 0.65 + 0.35 * (workshop.hp / workshop.maxHp) : 0.65;
   return {
     food: Math.round(160 * gScale),
     herbs: Math.round(60 * gScale),
@@ -427,11 +516,11 @@ export function villageEnvTick(
     }
   }
 
-  // Storms and rain weather standing buildings slowly; builders keep them sound.
-  const wear = weather === 4 ? 0.08 : weather === 3 ? 0.025 : 0.004;
+  // Storms wear standing buildings gradually; calm days spare builders from pointless loops.
+  const wear = weather === 4 ? 0.04 : weather === 3 ? 0.01 : 0.001;
   for (const b of v.buildings) {
-    if (b.built && b.hp > 20) {
-      b.hp = Math.max(20, Math.round((b.hp - wear) * 100) / 100);
+    if (b.built && b.hp > 50) {
+      b.hp = Math.max(50, Math.round((b.hp - wear) * 100) / 100);
     }
   }
 }

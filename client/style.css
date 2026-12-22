@@ -838,6 +838,57 @@ progress::-webkit-progress-value {
   background: #567365;
   color: #fff;
 }
+.building-inspector {
+  position: fixed;
+  top: 152px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(332px, 88vw);
+  padding: 13px 16px;
+  border-radius: 20px;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.building-status {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: #d3e1d9;
+}
+.building-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+}
+.build-row {
+  align-items: center;
+}
+.build-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+}
+.build-bar {
+  width: 100%;
+  height: 5px;
+  border-radius: 999px;
+  background: #ffffff1f;
+  overflow: hidden;
+}
+.build-bar span {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, #ffcf6a, #8fd6a8);
+  border-radius: 999px;
+}
 aside.roadmap {
   top: 50%;
   left: 50%;

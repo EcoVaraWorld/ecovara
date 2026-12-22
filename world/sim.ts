@@ -146,7 +146,7 @@ export type Carcass = {
   angle: number;
   ratio: number;
 };
-export type FeedEntry = Entry & { kind: Kind; name: string; x?: number; z?: number };
+export type FeedEntry = Entry & { kind: Kind | string; name: string; x?: number; z?: number };
 export type HistoryPoint = {
   at: number;
   day: number;
@@ -1782,18 +1782,30 @@ export function snapshot(w: World) {
         tall: f.ready <= w.time,
       })),
     history: (w.history ?? []).slice(-72),
-    voices: w.animals
-      .filter((a) => live(a) && a.thought && a.thoughtAt != null)
-      .sort((u, v) => (v.thoughtAt ?? 0) - (u.thoughtAt ?? 0))
-      .slice(0, 14)
-      .map((a) => ({
-        id: a.id,
-        name: a.name,
-        kind: a.kind,
-        act: a.act,
-        thought: a.thought!,
-        at: a.thoughtAt!,
-      })),
+    voices: [
+      ...w.animals
+        .filter((a) => live(a) && a.thought && a.thoughtAt != null)
+        .map((a) => ({
+          id: a.id,
+          name: a.name,
+          kind: a.kind as string,
+          act: a.act as string,
+          thought: a.thought!,
+          at: a.thoughtAt!,
+        })),
+      ...w.humans
+        .filter((h) => h.dead === undefined && h.thought && h.thoughtAt != null)
+        .map((h) => ({
+          id: h.id,
+          name: h.name,
+          kind: "Villager · " + h.role,
+          act: h.act as string,
+          thought: h.thought!,
+          at: h.thoughtAt!,
+        })),
+    ]
+      .sort((u, v) => v.at - u.at)
+      .slice(0, 16),
   };
 }
 export type Snapshot = ReturnType<typeof snapshot>;

@@ -19,6 +19,7 @@ import {
   builtHuts,
   inVillage,
   isGuarded,
+  maybeSurveyNextBuilding,
   nearestVillagePlaceId,
   villagePlaces,
   villageStockCaps,
@@ -205,6 +206,23 @@ export function humanNote(
   w.events.push({ id: h.id, text, at: w.time, type, key: String(++w.serial) });
 }
 
+function humanFeedNote(w: World, h: Human, text: string) {
+  humanNote(w, h, text);
+  if (!Array.isArray(w.feed)) w.feed = [];
+  w.feed.push({
+    id: h.id,
+    kind: "Villager · " + h.role,
+    name: h.name,
+    text,
+    x: Math.round(h.x * 100) / 100,
+    z: Math.round(h.z * 100) / 100,
+    at: w.time,
+    type: "event",
+    key: String(w.serial),
+  });
+  if (w.feed.length > 30) w.feed = w.feed.slice(-30);
+}
+
 export function humanAgeYears(h: Human, time: number) {
   return Math.max(0, Math.floor(((h.dead ?? time) - h.born) / year));
 }
@@ -271,7 +289,9 @@ function refuseHuman(w: World, h: Human, reason: string, diary: string): Outcome
 }
 
 function hutPoint(v: VillageState, homeHut: string) {
-  return buildingById(v, homeHut)?.at ?? v.center;
+  const b = buildingById(v, homeHut);
+  if (b?.built) return b.at;
+  return builtHuts(v)[0]?.at ?? v.center;
 }
 
 function hearthBenchSpot(h: Human) {
@@ -612,10 +632,15 @@ export function applyHumanAction(
             : req.kind === "crops"
               ? "Tending Edge Gardens"
               : "Gathering herbs";
-      if (dist(h, node.at) > 2.5) {
-        if (!startHumanWalk(w, h, "gather", node.at, act, `Walking out for ${req.kind}`, { nodeId: node.id, resource: req.kind }))
+      const standAt =
+        req.kind === "wood" && allowed(p(node.at.x + 1.0, node.at.z + 0.35), "land")
+          ? p(node.at.x + 1.0, node.at.z + 0.35)
+          : node.at;
+      if (dist(h, node.at) > 2.5 || dist(h, node.at) < 0.85) {
+        if (!startHumanWalk(w, h, "gather", standAt, act, `Walking out for ${req.kind}`, { nodeId: node.id, resource: req.kind }))
           return refuseHuman(w, h, `Cannot reach that ${req.kind} spot.`, `${h.name} could not reach ${req.kind}.`);
       } else {
+        if (req.kind === "wood") h.angle = Math.atan2(node.at.x - h.x, node.at.z - h.z);
         startHumanDo(w, h, "gather", 120, act, label, { nodeId: node.id, resource: req.kind });
       }
       remember(h, "gather:" + req.kind);
@@ -646,7 +671,7 @@ export function applyHumanAction(
       const target =
         (req.buildingId && buildingById(w.village, req.buildingId)) ||
         w.village.buildings.find((b) => !b.built) ||
-        w.village.buildings.find((b) => b.hp < 80);
+        w.village.buildings.find((b) => b.built && b.hp < 55);
       if (!target)
         return refuseHuman(
           w,
@@ -818,7 +843,13 @@ function completeHumanPlan(
           node.kind === "crops" ? "food" : node.kind;
         h.carrying = { kind: stockKind, amount: node.kind === "crops" ? take * 2 : take };
         boost("Curiosity", 6);
-        humanNote(w, h, `${h.name} gathered ${take} ${node.kind} for ${v.name}.`);
+        if (node.kind === "wood" && node.amount === 0) {
+          humanFeedNote(w, h, `Felled a timber tree near ${v.name}.`);
+        } else if (node.kind === "crops" && node.amount === 0) {
+          humanFeedNote(w, h, `Harvested ripe plots at Edge Gardens.`);
+        } else {
+          humanNote(w, h, `${h.name} gathered ${take} ${node.kind} for ${v.name}.`);
+        }
       }
       break;
     }
@@ -839,19 +870,31 @@ function completeHumanPlan(
         v.stock.wood -= 2;
         v.stock.stone -= 1;
         if (!b.built) {
-          b.progress = Math.min(100, b.progress + 24);
+          b.woodDone = Math.min(b.woodNeed ?? 8, (b.woodDone ?? 0) + 2);
+          b.stoneDone = Math.min(b.stoneNeed ?? 4, (b.stoneDone ?? 0) + 1);
+          b.progress = Math.min(100, b.progress + 25);
           b.hp = b.progress;
           if (b.progress >= 100) {
             b.built = true;
-            b.shelter = true;
-            humanNote(w, h, `${h.name} finished building ${b.name} in ${v.name}!`);
+            b.progress = 100;
+            b.hp = 100;
+            b.shelter = b.kind !== "hearth";
+            b.woodDone = b.woodNeed ?? 8;
+            b.stoneDone = b.stoneNeed ?? 4;
+            h.thought = `${b.name} is standing!`;
+            h.thoughtAt = w.time;
+            humanFeedNote(w, h, `Finished building ${b.name} in ${v.name}!`);
+            const next = maybeSurveyNextBuilding(v, w.humans.filter(liveHuman).length);
+            if (next) {
+              humanFeedNote(w, h, `Staked out ground for ${next.name} in ${v.name}.`);
+            }
             lifted = true;
           } else {
             humanNote(w, h, `${h.name} worked on ${b.name} (${Math.round(b.progress)}%).`);
           }
         } else {
-          b.hp = Math.min(b.maxHp, b.hp + 26);
-          humanNote(w, h, `${h.name} repaired ${b.name}.`);
+          b.hp = Math.min(b.maxHp, b.hp + 28);
+          humanNote(w, h, `${h.name} repaired storm wear on ${b.name}.`);
         }
         boost("Curiosity", 10);
       }
@@ -887,7 +930,9 @@ function completeHumanPlan(
         if (hash(w.seed, h.id, h.turn, prey.id) < 0.55 + h.bold * 0.2) {
           killAnimal(prey, "Hunted by " + h.name);
           h.carrying = { kind: "food", amount: 8 };
-          humanNote(w, h, `${h.name} hunted a ${prey.kind.toLowerCase()} near ${place(prey)}.`);
+          h.thought = `Brought down a ${prey.kind.toLowerCase()} for the granary.`;
+          h.thoughtAt = w.time;
+          humanFeedNote(w, h, `Hunted a ${prey.kind.toLowerCase()} near ${place(prey)}.`);
           lifted = true;
         } else {
           prey.health = Math.max(1, prey.health - 10);
@@ -1073,7 +1118,14 @@ export function humanDecide(
         ],
         guard: ["Guarding", "Keeping watch at Forest Gate", 240],
         socialize: ["Socializing", "Talking at Hearth Square", 180],
-        sleep: ["Sleeping", "Sleeping at " + (buildingById(w.village, h.homeHut)?.name ?? "home"), 1200],
+        sleep: [
+          "Sleeping",
+          "Sleeping at " +
+            (buildingById(w.village, h.homeHut)?.built
+              ? buildingById(w.village, h.homeHut)!.name
+              : "Hearth Shelter"),
+          1200,
+        ],
         hunt: ["Hunting", "Tracking game near the edge", 10],
       };
       const entry = durations[plan.action];
@@ -1138,7 +1190,7 @@ export function humanDecide(
         "sleep",
         900,
         "Sleeping",
-        "Asleep in " + (buildingById(v, h.homeHut)?.name ?? v.name),
+        "Asleep in " + (buildingById(v, h.homeHut)?.built ? buildingById(v, h.homeHut)!.name : "Hearth Shelter"),
       );
       return;
     }
@@ -1149,14 +1201,19 @@ export function humanDecide(
     if (applyHumanAction(w, h, { action: "store" }).ok) return;
   }
 
-  // 6. Repair or build when materials allow
+  // 6. Build planned structures sequentially (only repair built structures if storm-damaged below 55%)
   const caps = villageStockCaps(v);
-  const needsBuild = v.buildings.find((b) => !b.built || b.hp < 75);
+  const livingHumansCount = w.humans.filter(liveHuman).length;
+  const needsBuild =
+    v.buildings.find((b) => !b.built) ??
+    maybeSurveyNextBuilding(v, livingHumansCount) ??
+    v.buildings.find((b) => b.built && b.hp < 55);
   if (
     needsBuild &&
     v.stock.wood >= 2 &&
     v.stock.stone >= 1 &&
-    (h.role === "builder" || u(1) < 0.22) &&
+    (h.role === "builder" ||
+      (!needsBuild.built && h.role !== "hunter" && h.role !== "watcher" && u(1) < 0.36)) &&
     !humanYoung(h, w.time)
   ) {
     if (applyHumanAction(w, h, { action: "build", buildingId: needsBuild.id }).ok) return;
@@ -1174,6 +1231,7 @@ export function humanDecide(
         w.animals.filter((a) => {
           if (a.dead !== undefined) return false;
           if (!["Deer", "Boar", "Hare"].includes(a.kind)) return false;
+          if (dist(a, p(0, 10)) <= 16) return false;
           const liveOfKind = w.animals.filter((x) => x.kind === a.kind && x.dead === undefined).length;
           return liveOfKind > Math.max(3, Math.floor(kinds[a.kind].count * 0.6));
         }),
@@ -1232,7 +1290,7 @@ export function humanDecide(
   if (h.wonder < 58 || u(4) < 0.32) {
     const dest =
       u(5) < 0.25 && !humanYoung(h, w.time)
-        ? p(46, 25) // Salt Lick Cafe edge walk
+        ? p(46, 25) // Mineral Salt Lick edge walk
         : villagePlaces[
             (["square", "granary", "carpentry", "well", "garden", "watchpost"] as VillagePlaceId[])[
               Math.floor(u(6) * 6) % 6
@@ -1265,6 +1323,20 @@ export function humanSettle(w: World) {
       if (allowed(p(nx, nz), "land")) {
         h.x = nx;
         h.z = nz;
+      }
+    }
+    for (const n of w.village.nodes) {
+      if (n.kind !== "wood" || n.amount < 4) continue;
+      const td = dist(h, n.at);
+      if (td < 0.88) {
+        const ang = td < 1e-4 ? (h.id % 6) + 0.5 : Math.atan2(h.z - n.at.z, h.x - n.at.x);
+        const nx = n.at.x + Math.cos(ang) * 0.98,
+          nz = n.at.z + Math.sin(ang) * 0.98;
+        if (allowed(p(nx, nz), "land")) {
+          h.x = nx;
+          h.z = nz;
+          if (h.act === "Chopping") h.angle = Math.atan2(n.at.x - h.x, n.at.z - h.z);
+        }
       }
     }
   }
@@ -1321,7 +1393,7 @@ export function humanPopulation(w: World) {
       at: p(84, 58),
       founder: true,
     });
-    humanNote(w, arriving, `${arriving.name} arrived along Eastern Trail to join ${v.name}.`);
+    humanFeedNote(w, arriving, `Arrived along Eastern Trail to join ${v.name}.`);
     return;
   }
 
@@ -1355,7 +1427,7 @@ export function humanPopulation(w: World) {
           at: hutPoint(v, mother.homeHut),
         });
         mother.lastBirth = w.time;
-        humanNote(w, mother, `${mother.name} gave birth to ${baby.name}.`);
+        humanFeedNote(w, mother, `Gave birth to ${baby.name} in ${v.name}.`);
         humanNote(w, partner, `${baby.name} joined the family in ${v.name}.`);
         break;
       }

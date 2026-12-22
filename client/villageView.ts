@@ -3,6 +3,7 @@ import { ground, townCenter } from "../world/land";
 import { year } from "../world/species";
 import { villagePlaces } from "../world/village";
 import type { Snapshot, VisibleHuman } from "../world/sim";
+import type { VillageBuilding } from "../world/village";
 import type { HumanRole } from "../world/human";
 
 const roleColor: Record<HumanRole, string> = {
@@ -158,19 +159,119 @@ export function drawHuman(
   }
 }
 
+function drawConstructionSite(
+  b: Batch,
+  fx: Batch,
+  bld: VillageBuilding,
+  t: number,
+) {
+  const pct = Math.max(0, Math.min(1, bld.progress / 100));
+  const wHalf = bld.kind === "gate" ? 0.8 : bld.kind === "well" ? 1.0 : 1.42;
+  const zHalf = bld.kind === "gate" ? 2.15 : bld.kind === "well" ? 1.0 : 1.22;
+
+  // Stage 1 (0%+): corner survey stakes & taut builder twine + stacked base stone/timber
+  for (let i = 0; i < 4; i++) {
+    const sx = i < 2 ? -wHalf - 0.15 : wHalf + 0.15;
+    const sz = i === 0 || i === 3 ? -zHalf - 0.15 : zHalf + 0.15;
+    b.add("stem", timberDark, sx, 0.36, sz, 0.055, 0.72, 0.055);
+    if (pct < 0.25) {
+      fx.add("box", "#f2cb66", sx, 0.68, sz, 0.13, 0.09, 0.05);
+    }
+  }
+  b.line("#c2a875", -wHalf - 0.15, 0.52, -zHalf - 0.15, wHalf + 0.15, 0.52, -zHalf - 0.15, 0.02, "rod");
+  b.line("#c2a875", wHalf + 0.15, 0.52, -zHalf - 0.15, wHalf + 0.15, 0.52, zHalf + 0.15, 0.02, "rod");
+  b.line("#c2a875", wHalf + 0.15, 0.52, zHalf + 0.15, -wHalf - 0.15, 0.52, zHalf + 0.15, 0.02, "rod");
+  b.line("#c2a875", -wHalf - 0.15, 0.52, zHalf + 0.15, -wHalf - 0.15, 0.52, -zHalf - 0.15, 0.02, "rod");
+
+  // Material stack on site edge while work is underway
+  b.add("rod", timberMid, -wHalf - 0.65, 0.12, 0.2, 0.11, 1.05, 0.11, 0, 0.2, PI / 2);
+  b.add("round", stoneColor, wHalf + 0.55, 0.18, -0.3, 0.28, 0.22, 0.26);
+
+  if (pct < 0.14) {
+    // Freshly cleared foundation earth & initial border stones
+    b.add("box", stoneDark, 0, 0.05, 0, wHalf * 1.85, 0.1, zHalf * 1.85);
+    return;
+  }
+
+  // Stage 2 (15%+): masonry plinth & timber scaffolding posts + ladder
+  b.add("box", stoneDark, 0, 0.11, 0, wHalf * 2.05, 0.22, zHalf * 2.05);
+  const frameH = Math.min(1.85, 0.65 + pct * 1.55);
+  for (const sx of [-wHalf * 0.94, wHalf * 0.94]) {
+    for (const sz of [-zHalf * 0.94, zHalf * 0.94]) {
+      b.add("stem", timberDark, sx, frameH * 0.5 + 0.12, sz, 0.1, frameH, 0.1);
+    }
+  }
+  // Scaffold planks & leaning ladder
+  b.add("box", timberMid, wHalf + 0.32, Math.min(1.15, frameH * 0.65), 0, 0.36, 0.08, zHalf * 1.7);
+  b.line(timberMid, wHalf + 0.72, 0.04, 0.4, wHalf + 0.28, frameH * 0.78, 0.4, 0.03, "rod");
+  b.line(timberMid, wHalf + 0.72, 0.04, 0.85, wHalf + 0.28, frameH * 0.78, 0.85, 0.03, "rod");
+
+  // Stage 3 (42%+): rising earthen walls or stone well cylinder inside framing
+  if (pct >= 0.4) {
+    const wallFrac = Math.min(1, (pct - 0.35) / 0.45);
+    if (bld.kind === "well") {
+      b.add("stem", stoneColor, 0, 0.35 * wallFrac + 0.1, 0, 0.95, 0.7 * wallFrac, 0.95);
+    } else if (bld.kind === "gate") {
+      b.add("box", timberDark, 0, 1.9 * wallFrac + 0.5, 0, 0.24, 0.2, 4.4);
+    } else {
+      const h = (bld.kind === "watchtower" ? 2.6 : 1.5) * wallFrac;
+      b.add("box", wallPlaster, 0, 0.22 + h * 0.5, 0, wHalf * 1.85, h, zHalf * 1.8);
+    }
+  }
+
+  // Stage 4 (72%+): roof ridge beams & partial thatching taking shape
+  if (pct >= 0.7) {
+    const roofFrac = Math.min(1, (pct - 0.68) / 0.32);
+    if (bld.kind === "well") {
+      b.add("cone", thatchDark, 0, 2.0 + 0.25 * roofFrac, 0, 1.35 * roofFrac, 0.7 * roofFrac, 1.35 * roofFrac, 0, PI / 4);
+    } else {
+      const rY = bld.kind === "watchtower" ? 3.2 : bld.kind === "granary" ? 2.55 : 2.15;
+      b.add("cone", thatchDark, 0, rY, 0, wHalf * 1.65 * (0.65 + 0.35 * roofFrac), 1.35 * roofFrac, zHalf * 1.75 * (0.65 + 0.35 * roofFrac), 0, PI / 4);
+    }
+  }
+  // Subtle work gleam on unfinished active plot
+  const pulse = 0.06 + 0.02 * Math.sin(t * 3);
+  fx.add("ball", "#ffcf6a", -wHalf - 0.65, 0.36, 0.2, pulse, pulse, pulse);
+}
+
 export function drawVillage(
   b: Batch,
   fx: Batch,
   village: Snapshot["village"],
   t: number,
   daylight: number,
+  selectedBuildingId?: string | null,
 ) {
   const nightGlow = daylight < 0.55;
 
-  // Render village buildings
+  // Render village buildings (every non-hearth building rises step-by-step until built)
   for (const bld of village.buildings) {
     const y = ground(bld.at.x, bld.at.z);
     b.parent = transform(bld.at.x, y, bld.at.z, 0, bld.angle, 0, 1);
+
+    if (selectedBuildingId && bld.id === selectedBuildingId) {
+      const ringScale = 1 + 0.04 * Math.sin(t * 4);
+      for (let i = 0; i < 16; i++) {
+        const a = (i / 16) * PI * 2;
+        fx.add(
+          "box",
+          "#ffd86e",
+          bld.at.x + Math.cos(a) * 2.55 * ringScale,
+          y + 0.06,
+          bld.at.z + Math.sin(a) * 2.55 * ringScale,
+          0.32,
+          0.05,
+          0.11,
+          0,
+          -a + PI / 2,
+        );
+      }
+    }
+
+    if (bld.kind !== "hearth" && !bld.built) {
+      drawConstructionSite(b, fx, bld, t);
+      continue;
+    }
 
     if (bld.kind === "hearth") {
       // Stone paving + firepit + benches + notice post
@@ -232,29 +333,69 @@ export function drawVillage(
     }
 
     if (bld.kind === "granary") {
-      // Raised stilt storehouse + steps + jars
+      // Raised stilt storehouse + visible stock baskets/crates scaled by village food & herbs
       for (const sx of [-1.25, 1.25])
         for (const sz of [-1, 1])
           b.add("stem", timberDark, sx, 0.35, sz, 0.14, 0.7, 0.14);
       b.add("box", timberMid, 0, 0.72, 0, 3.1, 0.18, 2.6);
       b.add("box", wallPlaster, 0, 1.55, 0, 2.75, 1.5, 2.2);
-      b.add("box", timberDark, 0, 1.35, 1.12, 0.72, 1.1, 0.08); // door
+      b.add("box", timberDark, 0, 1.35, 1.12, 0.72, 1.1, 0.08);
       b.add("cone", thatchLight, 0, 2.95, 0, 2.45, 1.45, 2.45, 0, PI / 4);
-      b.add("round", "#a9603a", -1.45, 0.24, 1.35, 0.24, 0.34, 0.24);
-      b.add("round", "#b87948", -1.05, 0.2, 1.5, 0.2, 0.28, 0.2);
+      const foodPacks = Math.min(5, Math.ceil((village.stock?.food ?? 0) / 24));
+      for (let i = 0; i < foodPacks; i++) {
+        b.add("round", i % 2 ? "#b87948" : "#a9603a", -1.45 + (i % 3) * 0.42, 0.23, 1.38 + Math.floor(i / 3) * 0.36, 0.22, 0.3, 0.22);
+      }
+      if ((village.stock?.herbs ?? 0) > 4) {
+        b.add("ball", "#5c9443", 1.15, 0.22, 1.4, 0.24, 0.18, 0.24);
+      }
       continue;
     }
 
     if (bld.kind === "workshop") {
-      // Open-sided timber yard + stacked logs + stone blocks
+      // Open-sided timber yard + dynamic log stacks & stone blocks scaled to live stock
       for (const sx of [-1.5, 1.5])
         for (const sz of [-1.1, 1.1])
           b.add("stem", timberDark, sx, 1.05, sz, 0.12, 2.1, 0.12);
       b.add("box", thatchDark, 0, 2.2, 0, 3.6, 0.22, 2.8, 0.14, 0, 0);
-      b.add("box", timberMid, -0.7, 0.65, 0.4, 1.4, 0.14, 0.65); // workbench
-      for (let i = 0; i < 3; i++)
-        b.add("rod", timberMid, 0.9, 0.2 + i * 0.22, -0.35, 0.14, 1.35, 0.14, 0, 0, PI / 2);
-      b.add("box", stoneColor, 1.1, 0.25, 0.7, 0.55, 0.45, 0.5);
+      b.add("box", timberMid, -0.7, 0.65, 0.4, 1.4, 0.14, 0.65);
+      const logs = Math.min(6, Math.max(1, Math.ceil((village.stock?.wood ?? 0) / 14)));
+      for (let i = 0; i < logs; i++) {
+        const col = i % 2;
+        const row = Math.floor(i / 2);
+        b.add("rod", row % 2 ? timberMid : timberDark, 0.72 + col * 0.32, 0.16 + row * 0.2, -0.35, 0.12, 1.32, 0.12, 0, 0, PI / 2);
+      }
+      const stones = Math.min(3, Math.max(1, Math.ceil((village.stock?.stone ?? 0) / 18)));
+      for (let i = 0; i < stones; i++) {
+        b.add("box", i % 2 ? stoneDark : stoneColor, 0.85 + i * 0.44, 0.24, 0.72, 0.42, 0.38, 0.42);
+      }
+      continue;
+    }
+
+    if (bld.kind === "smokehouse") {
+      // Stone plinth, timber smokehouse cabin, chimney pipe + warm smoke drift
+      b.add("box", stoneDark, 0, 0.16, 0, 2.6, 0.32, 2.3);
+      b.add("box", timberDark, 0, 0.98, 0, 2.25, 1.35, 1.95);
+      b.add("cone", thatchDark, 0, 2.25, 0, 1.95, 1.2, 1.95, 0, PI / 4);
+      b.add("stem", stoneColor, 0.65, 2.2, -0.5, 0.22, 1.35, 0.22);
+      b.add("box", timberMid, 0, 0.82, 1.0, 0.62, 1.15, 0.08);
+      b.parent = transform(bld.at.x, y, bld.at.z, 0, 0, 0, 1);
+      for (let i = 0; i < 3; i++) {
+        const life = (t * 0.28 + i * 0.33) % 1;
+        const s = 0.14 + life * 0.24;
+        fx.add("ball", "#b7c4c2", 0.5 + Math.sin(t + i) * 0.16, 2.95 + life * 2.1, -0.45, s, s * 0.85, s);
+      }
+      continue;
+    }
+
+    if (bld.kind === "watchtower") {
+      // Tall 4-post timber lookout tower with lookout deck & lantern beacon
+      for (const sx of [-1.05, 1.05])
+        for (const sz of [-1.05, 1.05])
+          b.add("stem", timberDark, sx, 2.0, sz, 0.12, 4.0, 0.12);
+      b.add("box", timberMid, 0, 2.75, 0, 2.55, 0.16, 2.55);
+      b.add("box", wallPlaster, 0, 3.3, 0, 2.35, 0.85, 2.35);
+      b.add("cone", thatchDark, 0, 4.55, 0, 2.15, 1.25, 2.15, 0, PI / 4);
+      fx.add("ball", nightGlow ? "#ffd268" : "#ffe69e", 0, 3.92, 1.18, 0.14, 0.18, 0.14);
       continue;
     }
 
@@ -327,20 +468,43 @@ export function drawVillage(
     const ratio = node.amount / Math.max(1, node.max);
     b.parent = transform(node.at.x, ny, node.at.z, 0, 0, 0, 1);
     if (node.kind === "crops") {
-      b.add("box", "#4e3924", 0, 0.07, 0, 1.65, 0.14, 1.2);
+      // Stage 0: bare dark tilled soil; Stage 1..max-1: sprouting green rows; Stage max: ripe golden grain
+      b.add("box", "#4e3924", 0, 0.07, 0, 1.75, 0.14, 1.3);
+      for (const r of [-0.36, 0, 0.36]) {
+        b.add("box", "#3e2c1b", 0, 0.14, r, 1.6, 0.04, 0.16);
+      }
       if (node.amount > 0) {
-        const h = 0.25 + 0.4 * ratio;
-        for (const ox of [-0.45, 0, 0.45]) {
-          b.add("leaf", "#76aa3b", ox, 0.12, -0.2, 0.22, h, 0.25, 0.4, ox * 2);
-          b.add("leaf", "#92bf49", ox, 0.12, 0.22, 0.22, h, 0.25, 0.4, ox * 2 + 1);
+        const ripe = node.amount >= node.max;
+        const h = ripe ? 0.68 : 0.2 + 0.36 * ratio;
+        const c1 = ripe ? "#dfb847" : "#60a63b";
+        const c2 = ripe ? "#c9962d" : "#80be49";
+        for (const ox of [-0.52, 0, 0.52]) {
+          const sway = Math.sin(t * 2.1 + ox + node.at.x) * (ripe ? 0.07 : 0.025);
+          b.add("leaf", c1, ox, 0.15, -0.26, 0.24, h, 0.25, 0.3 + sway, ox * 2);
+          b.add("leaf", c2, ox, 0.15, 0.22, 0.24, h, 0.25, 0.3 + sway, ox * 2 + 1);
         }
       }
     } else if (node.kind === "wood") {
-      b.add("stem", timberDark, 0, 0.2, 0, 0.34, 0.4, 0.34);
-      if (node.amount > 0) {
-        const logs = Math.max(1, Math.ceil(ratio * 3));
-        for (let i = 0; i < logs; i++) {
-          b.add("rod", timberMid, 0.65, 0.14 + i * 0.2, 0, 0.13, 1.15, 0.13, 0, 0.4, PI / 2);
+      // Standing living trees when amount >= 4, felled log + stump when chopped low, sprout when 0
+      if (node.amount >= 4) {
+        const treeScale = 0.88 + 0.24 * ratio;
+        b.add("stem", timberDark, 0, 1.45 * treeScale, 0, 0.28, 2.9 * treeScale, 0.28);
+        const sway = Math.sin(t * 1.4 + node.at.x) * 0.04;
+        b.add("round", "#457d32", sway, 3.25 * treeScale, 0, 1.55 * treeScale, 1.15 * treeScale, 1.5 * treeScale);
+        b.add("ball", "#5d993e", -0.42 + sway, 3.75 * treeScale, 0.35, 1.05 * treeScale, 0.9 * treeScale, 1.05 * treeScale);
+        b.add("ball", "#76b04b", 0.38 + sway, 3.85 * treeScale, -0.32, 0.95 * treeScale, 0.82 * treeScale, 0.95 * treeScale);
+      } else {
+        // Chopped tree stump + pale inner heartwood + felled logs when > 0
+        b.add("stem", timberDark, 0, 0.22, 0, 0.32, 0.44, 0.32);
+        b.add("stem", "#c8ab7b", 0, 0.44, 0, 0.26, 0.04, 0.26);
+        if (node.amount > 0) {
+          const logs = Math.max(1, node.amount);
+          for (let i = 0; i < logs; i++) {
+            b.add("rod", timberMid, 0.72, 0.14 + i * 0.19, (i % 2) * 0.18, 0.13, 1.35, 0.13, 0, 0.45, PI / 2);
+          }
+        } else {
+          // Tiny sapling shoot regrowing beside stump
+          b.add("leaf", "#6fae43", 0.32, 0.05, 0.15, 0.16, 0.34, 0.16, 0.3, 0.5);
         }
       }
     } else if (node.kind === "stone") {

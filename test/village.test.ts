@@ -107,13 +107,30 @@ test("village economy: gathering, storing, building West Edge Hut and regrowth",
   while (hCarry(woodcutter) && guard++ < 800) tick(w);
   assert.ok(w.village.stock.wood > startWood, "gathered wood reached Timber Yard");
 
-  // Builder completes hut-4 (West Edge Hut) across build cycles
+  // Pioneer genesis: Hearth Square and North Hearth Hut start built while the rest rise from scratch
+  assert.equal(buildingById(w.village, "hearth")?.built, true);
+  assert.equal(buildingById(w.village, "hut-1")?.built, true);
+  assert.equal(buildingById(w.village, "granary")?.built, false);
+  assert.equal(buildingById(w.village, "hut-4")?.built, false);
+
+  // Depleted wood trees and crop plots deplete and regrow naturally
+  const woodNode = w.village.nodes.find((n) => n.kind === "wood")!;
+  const cropNode = w.village.nodes.find((n) => n.kind === "crops")!;
+  woodNode.amount = 0;
+  woodNode.regrowAt = w.time + 1;
+  cropNode.amount = 0;
+  cropNode.regrowAt = w.time + 1;
+  villageEnvTick(w.village, 0, 0, w.time + 10);
+  assert.equal(woodNode.amount, 1);
+  assert.equal(cropNode.amount, 1);
+
+  // Builder completes hut-4 (West Edge Hut) from 0% without endlessly looping back onto finished structures
   const dev = w.humans.find((h) => h.role === "builder")!;
   const hut4 = buildingById(w.village, "hut-4")!;
   assert.equal(hut4.built, false);
   w.village.stock.wood = 40;
   w.village.stock.stone = 25;
-  for (let pass = 0; pass < 4 && !hut4.built; pass++) {
+  for (let pass = 0; pass < 5 && !hut4.built; pass++) {
     dev.plan = null;
     dev.path = [];
     dev.carrying = null;
@@ -129,13 +146,74 @@ test("village economy: gathering, storing, building West Edge Hut and regrowth",
   }
   assert.equal(hut4.built, true, "West Edge Hut finished building");
   assert.equal(hut4.progress, 100);
+  const hut4HpAfterFinish = hut4.hp;
+  // Subsequent generic build targets remaining unbuilt buildings, never re-looping hut-4
+  dev.plan = null;
+  dev.path = [];
+  dev.cool = {};
+  dev.recent = [];
+  const nextBuild = applyHumanAction(w, dev, { action: "build" });
+  assert.equal(nextBuild.ok, true);
+  assert.notEqual(hPlan(dev)?.buildingId, "hut-4");
+  assert.equal(hut4.hp, hut4HpAfterFinish);
 
-  // Depleted resource nodes regrow over time
-  const node = w.village.nodes[0];
-  node.amount = 0;
-  node.regrowAt = w.time + 1;
-  villageEnvTick(w.village, 0, 0, w.time + 10);
-  assert.equal(node.amount, 1);
+  // Building out every structure triggers dynamic frontier expansion (e.g. River Smokehouse)
+  for (const b of w.village.buildings) {
+    b.built = true;
+    b.progress = 100;
+    b.hp = 100;
+  }
+  dev.plan = null;
+  dev.path = [];
+  dev.carrying = null;
+  dev.cool = {};
+  dev.recent = [];
+  dev.food = 90;
+  dev.water = 90;
+  dev.energy = 90;
+  dev.until = w.time;
+  dev.next = w.time;
+  steps(w, 12);
+  assert.ok(buildingById(w.village, "smokehouse"), "Dynamic frontier building surveyed automatically");
+
+  // Hunter hunts outside jungle prey -> increments w.stats.hunted & returns food to granary
+  const huntWorld = create("ecovara", 11 * 3600);
+  const anya = huntWorld.humans.find((h) => h.role === "hunter")!;
+  const deerList = huntWorld.animals.filter((a) => a.kind === "Deer");
+  const deer = deerList[0]!;
+  huntWorld.humans = [anya];
+  huntWorld.animals = deerList;
+  const huntedBefore = huntWorld.stats.hunted;
+  huntWorld.village.stock.food = 18;
+  Object.assign(anya, {
+    x: 52,
+    z: 28,
+    path: [],
+    plan: null,
+    carrying: null,
+    food: 85,
+    water: 85,
+    energy: 85,
+    bold: 0.99,
+    next: huntWorld.time + 1,
+    until: huntWorld.time,
+  });
+  for (const d of deerList) {
+    Object.assign(d, {
+      x: 50,
+      z: 28,
+      path: [],
+      act: "Watching",
+      next: huntWorld.time + 999,
+      until: huntWorld.time + 999,
+    });
+  }
+  let hg = 0;
+  while (huntWorld.stats.hunted === huntedBefore && hg++ < 350) tick(huntWorld);
+  assert.equal(huntWorld.stats.hunted, huntedBefore + 1, "Villager hunt incremented w.stats.hunted");
+  while (hCarry(anya) && hg++ < 700) tick(huntWorld);
+  assert.ok(huntWorld.village.stock.food > 18, "Hunter stored hunted game in Village Granary");
+  void deer;
 });
 
 test("human-wildlife interaction: boar raids gardens and watchers ward off tigers", () => {

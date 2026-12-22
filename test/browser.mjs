@@ -70,6 +70,10 @@ try {
   await page.getByRole("button", { name: "Timberedge details" }).click();
   const villageDialog = page.getByRole("dialog", { name: "Village" });
   await villageDialog.getByText("Timberedge", { exact: true }).waitFor();
+  await villageDialog.locator(".build-row").filter({ hasText: "Village Granary" }).click();
+  await page.locator(".building-inspector").getByText("Village Granary").waitFor();
+  await page.getByRole("button", { name: "Close building inspector" }).click();
+  await page.getByRole("button", { name: "Timberedge details" }).click();
   await villageDialog.getByRole("button", { name: /Arjun/ }).click();
   await page.locator(".caption").filter({ hasText: "Villager" }).waitFor();
   await page.waitForTimeout(1500);
