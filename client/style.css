@@ -457,6 +457,106 @@ progress::-webkit-progress-value {
   background: #b9da8a;
   border-radius: 4px;
 }
+.pulse-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+  margin-bottom: 16px;
+}
+.pulse-card {
+  background: #ffffff12;
+  border: 1px solid #ffffff1c;
+  border-radius: 12px;
+  padding: 9px 10px;
+}
+.pulse-card span {
+  display: block;
+  font-size: 11px;
+  color: #aec5b6;
+}
+.pulse-card strong {
+  display: block;
+  margin-top: 2px;
+  font-size: 18px;
+  color: #fff7df;
+}
+.pulse-ai {
+  background: #ffffff0e;
+  border: 1px solid #ffffff1c;
+  border-radius: 12px;
+  padding: 10px 12px;
+  margin-bottom: 14px;
+}
+.pulse-ai-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.pulse-ai-head strong {
+  color: #fff7df;
+  font-size: 13px;
+}
+.pulse-ai-head small {
+  color: #b9da8a;
+  font-size: 11px;
+}
+.pulse-ai .muted {
+  margin: 5px 0 0;
+  font-size: 12px;
+  line-height: 1.4;
+}
+.pulse-ai-list {
+  margin-top: 8px;
+  border-top: 1px solid #ffffff18;
+  padding-top: 6px;
+}
+.pulse-ai-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  padding: 3px 0;
+}
+.pulse-ai-row b {
+  color: #f7d795;
+  font-weight: 600;
+}
+.pulse-ai-row small {
+  color: #aec5b6;
+  text-transform: uppercase;
+  font-size: 10px;
+}
+.pulse-feed {
+  margin-bottom: 16px;
+}
+.pulse-item {
+  align-items: flex-start;
+  line-height: 1.4;
+}
+.pulse-item:disabled {
+  opacity: 0.72;
+  cursor: default;
+}
+.pulse-meta {
+  font-size: 12px;
+  color: #aec5b6;
+  margin-bottom: 2px;
+}
+.pulse-meta b {
+  color: #f7d795;
+  font-weight: 600;
+}
+.pulse-delta {
+  font-weight: 600;
+  margin-left: 4px;
+}
+.pulse-delta.up {
+  color: #b9da8a;
+}
+.pulse-delta.down {
+  color: #f39b87;
+}
 .map {
   border-radius: 15px;
   width: 100%;
@@ -641,7 +741,7 @@ aside.roadmap section {
 .ring:focus-visible [role="tooltip"] {
   display: block;
 }
-@media (max-width: 810px) {
+@media (max-width: 920px) {
   .brand {
     font-size: 25px;
     left: 16px;
@@ -651,13 +751,16 @@ aside.roadmap section {
   .brand svg {
     width: 28px;
   }
-  .clock,
-  .tools {
-    top: 15px;
+  .clock {
+    top: 66px;
   }
   .tools {
+    top: 15px;
     right: 13px;
     gap: 6px;
+  }
+  .daypart {
+    top: 112px;
   }
   .btn {
     height: 40px;
@@ -702,9 +805,6 @@ aside.roadmap section {
     top: 74px;
     bottom: 92px;
   }
-  .daypart {
-    top: 64px;
-  }
   .letterbox {
     top: 66px;
     right: 13px;
@@ -741,13 +841,26 @@ aside.roadmap section {
     left: 0;
     transform: none;
   }
+  .tools {
+    right: 10px;
+    gap: 4px;
+  }
   .tools .btn {
-    width: 37px;
-    height: 37px;
-    min-width: 37px;
+    width: 31px;
+    height: 31px;
+    min-width: 31px;
+  }
+  .tools .btn svg {
+    width: 16px;
+    height: 16px;
   }
   .brand {
-    font-size: 26px;
+    font-size: 21px;
+    left: 12px;
+    gap: 4px;
+  }
+  .brand svg {
+    width: 22px;
   }
   .caption {
     font-size: 14px;

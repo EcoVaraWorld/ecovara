@@ -42,6 +42,7 @@ import {
   Zap,
   Mail,
   CircleDollarSign,
+  Activity,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import "@fontsource/dm-sans/latin-400.css";
@@ -61,7 +62,21 @@ import {
 import type { Animal, Snapshot, Entry, Visible } from "../world/sim";
 import { places } from "../world/places";
 import { ambience } from "./sound";
-type Data = Snapshot & { voice: string; gifts?: number };
+type AiStatus = {
+  active: boolean;
+  intervalMs: number;
+  foxTurns: number;
+  wildlifeTurns: number;
+  failures: number;
+  lastAt: number;
+  recent: {
+    who: string;
+    kind: string;
+    summary: string;
+    at: number;
+  }[];
+};
+type Data = Snapshot & { voice: string; ai?: AiStatus; gifts?: number };
 const tabs: [string, LucideIcon][] = [
   ["Vital signs", HeartPulse],
   ["Diary", BookOpen],
@@ -662,6 +677,138 @@ function Details({
           </>
         )}
         {tab === "Region map" && <MapView data={data} a={a} go={go} />}
+        {tab === "World pulse" && (() => {
+          const counts = names.map((k) => {
+            const count =
+              data.species?.[k] ??
+              data.animals.filter((b) => b.kind === k).length;
+            const base = kinds[k].count;
+            return { kind: k, count, base, delta: count - base };
+          });
+          counts.sort(
+            (x, y) => Math.abs(y.delta) - Math.abs(x.delta) || y.count - x.count,
+          );
+          const foragePct = data.forage?.total
+            ? Math.round((data.forage.ready / data.forage.total) * 100)
+            : 100;
+          const feed = data.feed ?? [];
+          const livingIds = new Set(data.animals.map((b) => b.id));
+          return (
+            <>
+              <div className="pulse-grid">
+                <div className="pulse-card">
+                  <span>Living</span>
+                  <strong>{data.animals.length}</strong>
+                </div>
+                <div className="pulse-card">
+                  <span>Births</span>
+                  <strong>{data.stats?.births ?? 0}</strong>
+                </div>
+                <div className="pulse-card">
+                  <span>Hunted</span>
+                  <strong>{data.stats?.hunted ?? 0}</strong>
+                </div>
+                <div className="pulse-card">
+                  <span>Forage</span>
+                  <strong>{foragePct}%</strong>
+                </div>
+              </div>
+              <div className="pulse-ai">
+                <div className="pulse-ai-head">
+                  <strong>AI minds</strong>
+                  <small>
+                    {data.ai?.active
+                      ? `Live · every ${Math.round(data.ai.intervalMs / 1000)}s`
+                      : "Autonomous rules"}
+                  </small>
+                </div>
+                {data.ai?.active ? (
+                  <p className="muted">
+                    {data.ai.foxTurns} {foxNow} turns · {data.ai.wildlifeTurns} wildlife batches (5 species/turn)
+                  </p>
+                ) : (
+                  <p className="muted">
+                    Running on autonomous ecosystem rules.
+                  </p>
+                )}
+                {!!data.ai?.recent?.length && (
+                  <div className="pulse-ai-list">
+                    {data.ai.recent.slice(0, 4).map((r, i) => (
+                      <div key={i} className="pulse-ai-row">
+                        <span>
+                          <b>{r.who}</b> ({r.kind}) · {r.summary}
+                        </span>
+                        <small>{formatClock(data.origin + r.at)}</small>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+              <h4>Live ecosystem feed</h4>
+              {feed.length ? (
+                <div className="pulse-feed">
+                  {feed.map((item) => {
+                    const alive = livingIds.has(item.id);
+                    return (
+                      <button
+                        key={item.key}
+                        className="row pulse-item"
+                        disabled={!alive}
+                        onClick={() => alive && select(item.id)}
+                      >
+                        <div>
+                          <div className="pulse-meta">
+                            <b>{item.name}</b> · {item.kind} ·{" "}
+                            {formatClock(data.origin + item.at)}
+                          </div>
+                          <div>{item.text}</div>
+                        </div>
+                        {alive ? (
+                          <ChevronRight />
+                        ) : (
+                          <small>passed</small>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : (
+                <p className="muted">
+                  Quiet watch right now — births, hunts, discoveries and alarms
+                  appear here as they happen.
+                </p>
+              )}
+              <h4>Species balance</h4>
+              {counts.map((c) => {
+                const sample = data.animals.find((b) => b.kind === c.kind);
+                return (
+                  <button
+                    key={c.kind}
+                    className="row"
+                    disabled={!sample}
+                    onClick={() => sample && select(sample.id)}
+                  >
+                    <span>{c.kind}</span>
+                    <small>
+                      {c.count}
+                      {c.delta !== 0 && (
+                        <span
+                          className={
+                            "pulse-delta " + (c.delta > 0 ? "up" : "down")
+                          }
+                        >
+                          {" "}
+                          {c.delta > 0 ? "+" + c.delta : c.delta}
+                        </span>
+                      )}
+                    </small>
+                    {sample ? <ChevronRight /> : null}
+                  </button>
+                );
+              })}
+            </>
+          );
+        })()}
         {tab === "World clock" && (
           <>
             <h3>{formatClock(data.origin + data.time)}</h3>
@@ -715,8 +862,12 @@ function Details({
               zoom. Shift-drag or use the arrow keys to roam. Press Escape to
               close a panel.
             </p>
-            <h4>Thoughts</h4>
-            <p>{data.voice} · Words never decide what happens in the forest.</p>
+            <h4>Thoughts & AI</h4>
+            <p>
+              {data.ai?.active
+                ? `Autonomous AI · ${data.ai.foxTurns + data.ai.wildlifeTurns} live decisions`
+                : "Autonomous ecosystem rules · every creature decides independently."}
+            </p>
             <h4>Read</h4>
             <p>
               <a href="/docs" target="_blank" rel="noreferrer">
@@ -883,7 +1034,7 @@ function App() {
           </div>
           <div className="clock glass">
             <Button
-              name={"World clock · " + data.part}
+              name="World clock"
               icon={Weather}
               click={() => show("World clock")}
             >
@@ -910,6 +1061,12 @@ function App() {
               icon={copied ? Check : CircleDollarSign}
               className={"token" + (copied ? " copied" : "")}
               click={copyToken}
+            />
+            <Button
+              name="World pulse"
+              icon={Activity}
+              active={panel === "World pulse"}
+              click={() => show("World pulse")}
             />
             <Button
               name="Region map"

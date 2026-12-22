@@ -6,8 +6,8 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { copyFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { timingSafeEqual } from "node:crypto";
 import { Store } from "./storage";
-import { Voice } from "./mind";
-import { tick, snapshot, type World } from "./world/sim";
+import { Voice, WildMind } from "./mind";
+import { feedNote, tick, snapshot, type World } from "./world/sim";
 import { day } from "./world/species";
 import { part, moon, tide, sleepTime } from "./world/cycle";
 import { places, placeIds, offTrack, landmarkKeys } from "./world/places";
@@ -20,8 +20,7 @@ import {
   checkPost,
   checkReply,
   checkLetter,
-  readVerdict,
-  giftNews,
+  judgeGift,
   type Gift,
 } from "./world/gifts";
 import {
@@ -63,11 +62,22 @@ const origin = Math.floor(
 const w = store.load(process.env.JUNGLE_SEED || "ecovara", origin);
 const secret = store.secret();
 const adminSecret = process.env.ADMIN_SECRET || "";
-const giftsOpen = !!process.env.OPENAI_API_KEY && (!!process.env.TURNSTILE_SECRET || !prod);
+const giftsOpen =
+  process.env.GIFTS_OPEN === "1" &&
+  !!process.env.OPENAI_API_KEY &&
+  (!!process.env.TURNSTILE_SECRET || !prod);
 const clients = new Set<ServerResponse>();
 const voice = new Voice((e, s) => store.replace(w, e, s));
-const frame = () =>
-  JSON.stringify({ ...snapshot(w), voice: voice.label, gifts: store.waitingCount() });
+const wildMind = new WildMind();
+const frame = () => {
+  const ai = wildMind.publicStatus();
+  return JSON.stringify({
+    ...snapshot(w),
+    voice: ai.active ? "Live AI" : "Local",
+    ai,
+    gifts: store.waitingCount(),
+  });
+};
 // ---- the watch: one line to a webhook when the loop fails or stalls ----
 let watchAt = 0,
   trouble = "";
@@ -102,7 +112,7 @@ const pageHeaders = {
   // static.cloudflareinsights.com / cloudflareinsights.com: the edge proxy injects the
   // Web Analytics beacon into HTML; without these two sources every page logs a CSP error
   "Content-Security-Policy":
-    "default-src 'self'; script-src 'self' 'unsafe-inline' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://cloudflareinsights.com; frame-ancestors 'self'; form-action 'self'; base-uri 'none'",
+    "default-src 'self'; script-src 'self' 'unsafe-inline' https://static.cloudflareinsights.com https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://cloudflareinsights.com https://challenges.cloudflare.com; frame-src 'self' https://challenges.cloudflare.com; frame-ancestors 'self'; form-action 'self'; base-uri 'none'",
   "X-Frame-Options": "SAMEORIGIN",
   "Referrer-Policy": "no-referrer",
   "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
@@ -297,12 +307,12 @@ function adminStatus() {
     paused: { since: pausedSince() },
     loop: {
       tickedAt: lastTickMs,
-      turns: voice.turns,
+      turns: voice.turns + wildMind.foxTurns + wildMind.wildlifeTurns,
       nextBeatAt: lastTickMs + 1000,
-      failures: voice.failures,
+      failures: voice.failures + wildMind.failures,
       cachedShare: 0,
-      standIn: voice.label === "Local",
-      lastTurn: voice.lastTurn,
+      standIn: !wildMind.enabled() && voice.label === "Local",
+      lastTurn: wildMind.lastAt || voice.lastTurn,
     },
     money: {
       budget: 0,
@@ -313,10 +323,10 @@ function adminStatus() {
       ever: 0,
     },
     models: {
-      mind: process.env.MIND_MODEL || voice.label,
+      mind: process.env.MIND_MODEL || (wildMind.enabled() ? wildMind.status().model : voice.label),
       sleep: "none",
       reader: "none",
-      judge: process.env.JUDGE_MODEL || "none",
+      judge: process.env.JUDGE_MODEL || (process.env.OPENAI_API_KEY ? "gpt-4o-mini" : "none"),
       maker: "none",
     },
     watch: { tells: !!process.env.ALERT_WEBHOOK_URL, trouble },
@@ -864,6 +874,12 @@ ${body}
 
 function docsPage() {
   const who = foxName();
+  const joinNames = (items: string[]) =>
+    items.length <= 1
+      ? items.join("")
+      : items.slice(0, -1).join(", ") + " and " + items[items.length - 1];
+  const placeNames = joinNames(placeIds.map((id) => places[id].name));
+  const landmarkNames = joinNames(landmarkKeys.map((k) => offTrack[k].name));
   return shell(
     "Docs",
     `<h1>ECOVARA</h1><p><em>A world that lives on its own.</em> Every entity lives independently.</p>
@@ -871,7 +887,7 @@ function docsPage() {
 
 <h2>The island</h2>
 <p>The island runs in one process beside one SQLite file. The world is a pure function of its seed and its clock: no wall-clock reads, no random numbers, so the server and every viewer work out the same island separately and agree. A save is the whole world; loading it and ticking forward deep-equals an unsaved run.</p>
-<p>Nine places sit on the map: Sunleaf Hollow, Bamboo Bend, Reed Marsh, Fig Grove, Lotus Pool, Turtle Cove, Salt Lick Cafe, Falls Shed and The Post. Twelve tracks join them, the longest walk a little over three minutes. Seven landmarks lie off the tracks: the old orchard, the beehives, the cairn, the boat, the wall, the bench and the tidal rock pools.</p>
+<p>Nine places sit on the map: ${placeNames}. Twelve tracks join them, the longest walk a little over three minutes. Seven landmarks lie off the tracks: ${landmarkNames}.</p>
 
 <h2>A day</h2>
 <p>${who} keeps a day of four short sleeps: 05:30–06:00, 11:30–12:00, 17:30–18:00 and 23:30–00:00. Each is half an hour, and at a sleep the world turns rest round: Rest returns at the rate of all of it in an hour, Comfort at half that, Belly runs at a fifth, water at a thirtieth. ${who} wakes at six.</p>
@@ -940,20 +956,37 @@ function giftsPage() {
 <h2>What ${foxName()} kept</h2><div id="kept"></div>`,
     `const state=document.getElementById('state'),box=document.getElementById('formbox'),kept=document.getElementById('kept');
 function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+let tsLoaded=false;
+function mountTurnstile(siteKey){
+  if(!siteKey)return;
+  const host=document.getElementById('ts');if(!host)return;
+  const render=()=>{if(window.turnstile&&host)window.turnstile.render(host,{sitekey:siteKey,theme:'light'})};
+  if(tsLoaded){render();return}
+  tsLoaded=true;
+  const s=document.createElement('script');s.src='https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';s.async=true;
+  s.onload=render;document.head.appendChild(s);
+}
 async function load(){try{
 const r=await fetch('/api/gifts');const d=await r.json();
-kept.innerHTML=d.kept.length?d.kept.map(g=>'<div class="card"><strong>'+esc(g.from)+'</strong> <span class="tag">'+g.kind+'</span><span class="tag">day '+g.day+'</span><br>'+(g.kind==='note'?esc(g.note):esc(g.caption||'a picture'))+'</div>').join(''):'<p class="muted">Nothing has been kept yet.</p>';
+kept.innerHTML=d.kept.length?d.kept.map(g=>'<div class="card"><strong>'+esc(g.from)+'</strong> <span class="tag">'+g.kind+'</span><span class="tag">day '+g.day+'</span><br>'+(g.kind==='picture'?'<img src="/api/gifts/'+esc(g.id)+'.jpg" alt="'+esc(g.caption||'Gift picture')+'" style="max-width:100%;max-height:240px;border-radius:4px;margin-top:8px;display:block">'+(g.caption?'<p class="muted">'+esc(g.caption)+'</p>':''):esc(g.note))+'</div>').join(''):'<p class="muted">Nothing has been kept yet.</p>';
 if(!d.open){state.textContent='Gifts are not being taken on this island yet: the check for a person and the check for what is fit are not set up here.';box.innerHTML='';return}
 const mine=await (await fetch('/api/gifts/mine')).json();
 if(mine.left<1){state.textContent='Nothing more can be left today.';box.innerHTML='';return}
 state.textContent='One thing may be left today.';
-box.innerHTML='<h2>Leave a gift</h2><form id="g"><label for="n">Your name, up to ${GIFT.name} characters</label><input id="n" maxlength="${GIFT.name}"><label for="t">Your note, up to ${GIFT.note} characters</label><textarea id="t" maxlength="${GIFT.note}" rows="4"></textarea><p><button type="submit">Leave the note</button></p><p id="msg" class="muted"></p></form>';
+box.innerHTML='<h2>Leave a gift</h2><form id="g"><label for="n">Your name, up to ${GIFT.name} characters</label><input id="n" maxlength="${GIFT.name}"><div class="row" style="margin-top:10px"><button type="button" id="kn">A note</button><button type="button" id="kp" class="ghost">A JPEG picture</button></div><div id="note-box"><label for="t">Your note, up to ${GIFT.note} characters</label><textarea id="t" maxlength="${GIFT.note}" rows="4"></textarea></div><div id="pic-box" style="display:none"><label for="p">JPEG picture (up to 1 MB, 2048 px max side, EXIF stripped)</label><input id="p" type="file" accept="image/jpeg"></div>'+(d.siteKey?'<div id="ts" style="margin-top:12px"></div>':'')+'<p><button type="submit">Send gift</button></p><p id="msg" class="muted"></p></form>';
+mountTurnstile(d.siteKey);
+let kind='note';
+const kn=document.getElementById('kn'),kp=document.getElementById('kp'),nb=document.getElementById('note-box'),pb=document.getElementById('pic-box');
+kn.onclick=()=>{kind='note';nb.style.display='block';pb.style.display='none';kn.classList.remove('ghost');kp.classList.add('ghost')};
+kp.onclick=()=>{kind='picture';nb.style.display='none';pb.style.display='block';kp.classList.remove('ghost');kn.classList.add('ghost')};
 document.getElementById('g').addEventListener('submit',async e=>{e.preventDefault();
 const msg=document.getElementById('msg');msg.textContent='Sending…';
-const fd=new FormData();fd.set('kind','note');fd.set('name',document.getElementById('n').value);fd.set('note',document.getElementById('t').value);
+const fd=new FormData();fd.set('kind',kind);fd.set('name',document.getElementById('n').value);
+if(kind==='note'){fd.set('note',document.getElementById('t').value)}else{const f=document.getElementById('p').files[0];if(!f){msg.textContent='Choose a JPEG picture first.';return}fd.set('picture',f)}
+const tsInput=document.querySelector('#g input[name="cf-turnstile-response"]');if(tsInput)fd.set('cf-turnstile-response',tsInput.value);
 const res=await fetch('/api/gifts',{method:'POST',body:fd});const out=await res.json();
-msg.textContent=out.ok?'The gift is in the letterbox out the front of the Post Office.':({closed:'Gifts are not being taken here yet.',person:'The check for a person did not pass.',empty:'There was nothing in it, or the note was too long.',picture:'The picture could not be used.',unfit:'It did not pass the check for what is fit to leave.',limit:'Nothing more can be left today.',full:'The letterbox is full.'}[out.why]||'It was not taken.');
-if(out.ok){document.getElementById('g').reset();load()}});
+msg.textContent=out.ok?'The gift is in the letterbox out the front of the Post Office.':({closed:'Gifts are not being taken here yet.',person:'The check for a person did not pass.',empty:'There was nothing in it, or the note was too long.',picture:'The picture could not be used (JPEG up to 1 MB / 2048 px only).',unfit:'It did not pass the check for what is fit to leave.',limit:'Nothing more can be left today.',full:'The letterbox is full.'}[out.why]||'It was not taken.');
+if(out.ok){document.getElementById('g').reset();load()}else if(window.turnstile){window.turnstile.reset()}});
 }catch{state.textContent='The gifts page could not be reached.'}}
 load();`,
   );
@@ -987,6 +1020,45 @@ document.getElementById('lock').onclick=()=>{secret='';out.innerHTML='<p class="
   );
 }
 
+let judging = false;
+async function pumpJudge() {
+  const key = process.env.OPENAI_API_KEY;
+  if (!key || judging) return;
+  const list = store.waitingGifts();
+  if (!list.length) return;
+  const gift = list[0];
+  judging = true;
+  try {
+    store.updateGift(gift.id, { state: "judging", tries: gift.tries + 1 });
+    const pic = gift.kind === "picture" ? store.giftPicture(gift.id) : null;
+    const outcome = await judgeGift({
+      gift,
+      picture: pic,
+      foxName: foxName(),
+      apiKey: key,
+      model: process.env.JUDGE_MODEL || "gpt-4o-mini",
+    });
+    if (outcome.ok) {
+      store.updateGift(gift.id, {
+        state: outcome.state,
+        caption: outcome.verdict.caption,
+        shown: outcome.verdict.fit && !outcome.verdict.food && outcome.verdict.keep,
+      });
+      const who = fox() ?? w.animals.find((a) => a.dead === undefined);
+      if (who) {
+        const before = w.events.length;
+        feedNote(w, who, outcome.line);
+        for (let i = before; i < w.events.length; i++) voice.offer(w, w.events[i]);
+      }
+      store.save(w);
+    } else {
+      store.updateGift(gift.id, { state: outcome.retry ? "waiting" : "gone" });
+    }
+  } finally {
+    judging = false;
+  }
+}
+
 let anchor = performance.now();
 server.listen(port, host, () =>
   console.log("ECOVARA · http://" + host + ":" + port),
@@ -1004,8 +1076,13 @@ setInterval(() => {
   tick(w);
   const paused = pausedSince() > 0;
   if (!paused) {
-    for (let i = start; i < w.events.length; i++) voice.offer(w, w.events[i]);
-    void voice.pump(w, Date.now());
+    if (wildMind.enabled()) {
+      void wildMind.pump(w, Date.now());
+    } else {
+      for (let i = start; i < w.events.length; i++) voice.offer(w, w.events[i]);
+      void voice.pump(w, Date.now());
+    }
+    if (w.time % 5 === 0) void pumpJudge();
     if (voice.failures >= 5) void watchSay("five turns in a row came back without a line");
   }
   if (w.time % 5 === 0) store.save(w);

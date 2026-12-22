@@ -7,9 +7,9 @@ import {
   placeIds,
 } from "./places";
 import type { PlaceId, LandmarkKey } from "./places";
-import { tide, sleepTime } from "./cycle";
+import { part, tide, sleepTime } from "./cycle";
 import { moodValue, type Need, needValue } from "./feelings";
-import { day, kinds } from "./species";
+import { composeThought, day, kinds, weatherNames, type Action } from "./species";
 import type { Animal, World } from "./sim";
 
 // The fox's action layer: the thirteen things a mind may ask for (plus post, reply and
@@ -181,6 +181,26 @@ function settime(w: World, a: Animal, plan: Plan) {
       : Math.max(w.time + 1, Math.min(plan.until, w.time + 10));
 }
 
+function foxThought(w: World, a: Animal, placeLabel: string, actName: Action) {
+  if (a.thoughtAt && w.time - a.thoughtAt < 25) return;
+  const lineText = composeThought({
+    action: actName,
+    kind: a.kind,
+    place: placeLabel,
+    weather: weatherNames[w.weather] ?? "Clear",
+    part: part(clockOf(w)),
+    food: a.food,
+    water: a.water,
+    energy: a.energy,
+    roll: hash(w.seed, a.id, ++a.turn, "fox-thought"),
+  });
+  if (lineText) {
+    a.thought = lineText;
+    a.thoughtAt = w.time;
+    line(w, a, lineText, "thought");
+  }
+}
+
 function startWalk(
   w: World,
   a: Animal,
@@ -206,6 +226,12 @@ function startWalk(
   delete a.target;
   a.until = w.time + 99999;
   a.next = w.time + 1;
+  foxThought(
+    w,
+    a,
+    landmark ? offTrack[landmark].name : places[destPlace].name,
+    "Exploring",
+  );
   return true;
 }
 
@@ -230,6 +256,9 @@ function startDo(
   a.speed = 0;
   a.act = act as Animal["act"];
   a.doing = doing;
+  if (action !== "sleep" && action !== "nap" && action !== "wait") {
+    foxThought(w, a, label(a), a.act);
+  }
   settime(w, a, a.plan);
 }
 
@@ -782,6 +811,17 @@ function arrive(w: World, a: Animal, plan: Plan) {
       gain(a, "Curiosity", 15);
       if (newToday) addMood(w, a, LIFT);
       line(w, a, a.name + " came across " + lm.name + ".", "event");
+      if (!Array.isArray(w.feed)) w.feed = [];
+      w.feed.push({
+        id: a.id,
+        kind: a.kind,
+        name: a.name,
+        text: "Discovered " + lm.name + ".",
+        at: w.time,
+        type: "event",
+        key: String(w.serial),
+      });
+      if (w.feed.length > 30) w.feed = w.feed.slice(-30);
     } else {
       if (gain(a, "Curiosity", 5)) addMood(w, a, LIFT);
       line(w, a, a.name + " walked out to " + lm.name + ".", "event");
@@ -882,7 +922,25 @@ function shelterNear(w: World, a: Animal): PlaceId {
 }
 
 const SOCIAL_PLACES: PlaceId[] = ["cafe", "jetty", "post"];
-const CURIOUS_PLACES: PlaceId[] = ["lookout", "shed", "cove"];
+const CURIOUS_PLACES: PlaceId[] = ["lookout", "shed", "cove", "jetty", "post"];
+const COMFORT_PLACES: PlaceId[] = ["soak", "cove", "shed", "hollow"];
+
+function dayPartPlaces(p: ReturnType<typeof part>): PlaceId[] {
+  switch (p) {
+    case "Dawn":
+      return ["lookout", "jetty", "leafy"];
+    case "Morning":
+      return ["leafy", "cafe", "post"];
+    case "Midday":
+      return ["soak", "shed", "hollow"];
+    case "Afternoon":
+      return ["cove", "jetty", "lookout"];
+    case "Dusk":
+      return ["jetty", "cove", "post"];
+    default:
+      return ["hollow", "shed", "lookout"];
+  }
+}
 
 // Prechecks mirror applyAction's refusals so the stand-in never spams the diary with
 // refused attempts: one action per turn, and a wait when nothing else can be done.
@@ -996,9 +1054,76 @@ function standIn(w: World, a: Animal) {
   const low = order[0][1];
   const u = hash(w.seed, a.id, Math.floor(w.time / 8), "stand-in");
   const hereLm = landmarksAt(a.here, tideNow.pools);
-  if (low > 38 && u < 0.16) {
-    const target =
-      hereLm.length && u < 0.08
+
+  // Tend home occasionally at hollow or shed before drifting elsewhere.
+  if (
+    (a.here === "hollow" || a.here === "shed") &&
+    low > 28 &&
+    recently(a, "tend") < 2 &&
+    hash(w.seed, a.id, Math.floor(w.time / 90), "tend-home") < 0.14
+  ) {
+    const pickTend =
+      a.here === "hollow" && u < 0.34
+        ? ({ action: "decorate" } as const)
+        : u < 0.67
+          ? ({ action: "arrange" } as const)
+          : ({ action: "rummage" } as const);
+    if (applyAction(w, a, pickTend).ok) {
+      a.next = w.time + 20;
+      return;
+    }
+  }
+
+  // When no need is urgent, discover unvisited places and off-track landmarks first.
+  if (low > 30) {
+    const newHereLm = hereLm.filter((l) => !a.known.includes(l.key));
+    if (newHereLm.length && canWander(w, a)) {
+      const target =
+        newHereLm[
+          Math.floor(
+            hash(w.seed, a.id, Math.floor(w.time / 12), "new-lm") *
+              newHereLm.length,
+          ) % newHereLm.length
+        ];
+      if (applyAction(w, a, { action: "wander", landmark: target.key }).ok) return;
+    }
+    const unvisited = placeIds.filter(
+      (pid) => pid !== a.here && !a.visited.includes(pid) && canGo(w, a, pid),
+    );
+    if (
+      unvisited.length &&
+      hash(w.seed, a.id, Math.floor(w.time / 12), "unvisited") < 0.68
+    ) {
+      const pid =
+        unvisited[
+          Math.floor(
+            hash(w.seed, a.id, Math.floor(w.time / 16), "pick-place") *
+              unvisited.length,
+          ) % unvisited.length
+        ];
+      if (applyAction(w, a, { action: "go_to", place: pid }).ok) return;
+    }
+    const unknownLms = Object.values(offTrack).filter(
+      (l) => !a.known.includes(l.key) && (l.key !== "pools" || tideNow.pools),
+    );
+    if (
+      unknownLms.length &&
+      hash(w.seed, a.id, Math.floor(w.time / 16), "seek-lm") < 0.45
+    ) {
+      const target =
+        unknownLms[
+          Math.floor(
+            hash(w.seed, a.id, Math.floor(w.time / 24), "lm-base") *
+              unknownLms.length,
+          ) % unknownLms.length
+        ];
+      if (target.base !== a.here && canGo(w, a, target.base)) {
+        applyAction(w, a, { action: "go_to", place: target.base });
+        return;
+      }
+    }
+    if (u < 0.34 && canWander(w, a)) {
+      const target = hereLm.length
         ? hereLm[
             Math.floor(
               hash(w.seed, a.id, Math.floor(w.time / 16), "lm-pick") *
@@ -1006,20 +1131,37 @@ function standIn(w: World, a: Animal) {
             ) % hereLm.length
           ]
         : undefined;
-    if (canWander(w, a)) {
-      if (applyAction(w, a, { action: "wander", ...(target ? { landmark: target.key } : {}) }).ok)
+      if (
+        applyAction(w, a, {
+          action: "wander",
+          ...(target ? { landmark: target.key } : {}),
+        }).ok
+      )
         return;
     }
+    if (u < 0.56) {
+      const scenic = dayPartPlaces(part(clockOf(w)));
+      const off = Math.floor(
+        hash(w.seed, a.id, Math.floor(w.time / 45), "scenic") * scenic.length,
+      );
+      for (let i = 0; i < scenic.length; i++) {
+        const pid = scenic[(off + i) % scenic.length];
+        if (pid !== a.here && canGo(w, a, pid) && goUse(w, a, pid)) return;
+      }
+    }
   }
+
   if (need === "Belly") {
     if (goUse(w, a, "leafy")) return;
     if (goUse(w, a, "hollow")) return;
   } else if (need === "Comfort") {
-    const fav: PlaceId =
-      hash(w.seed, a.id, Math.floor(w.time / 40), "comfort") < 0.5 ? "soak" : "cove";
-    if (goUse(w, a, fav)) return;
-    if (goUse(w, a, fav === "soak" ? "cove" : "soak")) return;
-    if (goUse(w, a, "hollow")) return;
+    const start = Math.floor(
+      hash(w.seed, a.id, Math.floor(w.time / 40), "comfort") * COMFORT_PLACES.length,
+    );
+    for (let i = 0; i < COMFORT_PLACES.length; i++) {
+      const pid = COMFORT_PLACES[(start + i) % COMFORT_PLACES.length];
+      if (goUse(w, a, pid)) return;
+    }
   } else if (need === "Social") {
     if (canWatch(w, a, a.here) && applyAction(w, a, { action: "watch" }).ok) return;
     const start = Math.floor(

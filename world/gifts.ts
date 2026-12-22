@@ -272,3 +272,87 @@ export function giftNews(
     line: gift.from + " left something that " + fox + " let go of.",
   };
 }
+
+export async function judgeGift(opts: {
+  gift: Gift;
+  picture?: Buffer | null;
+  foxName?: string;
+  apiKey: string;
+  model?: string;
+  endpoint?: string;
+  fetchFn?: typeof fetch;
+}): Promise<
+  | { ok: true; state: GiftState; line: string; verdict: Verdict }
+  | { ok: false; retry: boolean; why: string }
+> {
+  const {
+    gift,
+    picture = null,
+    foxName = "Ember",
+    apiKey,
+    model = "gpt-4o-mini",
+    endpoint = "https://api.openai.com/v1/chat/completions",
+    fetchFn = fetch,
+  } = opts;
+  if (!apiKey) return { ok: false, retry: true, why: "no-key" };
+
+  const system =
+    `You judge gifts left by visitors at The Post Office for ${foxName}, a curious forest fox on a wild jungle island. ` +
+    `Respond ONLY with valid JSON: {"fit":boolean,"food":boolean,"keep":boolean,"caption":string}. ` +
+    `Set fit=false if harmful, abusive, explicit, spam, promo, URLs, code, or unsafe. ` +
+    `Set food=true if it depicts, offers, or names food, snacks, drinks, prey, or treats (island law forbids leaving food). ` +
+    `Set keep=true only if gentle, meaningful, or charming for ${foxName} to treasure in a forest hollow. ` +
+    `Set caption to a plain <=90 character description (mandatory for pictures, short summary for notes).`;
+
+  const userContent =
+    gift.kind === "picture" && picture?.length
+      ? [
+          {
+            type: "text",
+            text: `Visitor "${gift.from}" left this JPEG picture at The Post Office.`,
+          },
+          {
+            type: "image_url",
+            image_url: {
+              url: `data:image/jpeg;base64,${picture.toString("base64")}`,
+              detail: "low",
+            },
+          },
+        ]
+      : `Visitor "${gift.from}" left this note at The Post Office: "${gift.note}"`;
+
+  try {
+    const r = await fetchFn(endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer " + apiKey,
+      },
+      body: JSON.stringify({
+        model,
+        temperature: 0.2,
+        max_tokens: 160,
+        response_format: { type: "json_object" },
+        messages: [
+          { role: "system", content: system },
+          { role: "user", content: userContent },
+        ],
+      }),
+    });
+    if (!r.ok) {
+      return { ok: false, retry: gift.tries + 1 < 3, why: "http:" + r.status };
+    }
+    const payload = (await r.json()) as {
+      choices?: { message?: { content?: string | null } }[];
+    };
+    const raw = payload.choices?.[0]?.message?.content ?? "";
+    const verdict = readVerdict(raw);
+    if (!verdict) {
+      return { ok: false, retry: gift.tries + 1 < 3, why: "verdict" };
+    }
+    const news = giftNews(gift, verdict, foxName);
+    return { ok: true, state: news.state, line: news.line, verdict };
+  } catch {
+    return { ok: false, retry: gift.tries + 1 < 3, why: "network" };
+  }
+}

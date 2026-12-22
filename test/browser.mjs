@@ -27,6 +27,7 @@ try {
     "Memories",
     "Family",
     "Wildlife",
+    "World pulse",
     "Region map",
     "About",
     "World clock",
@@ -37,6 +38,12 @@ try {
     const dialog = page.getByRole("dialog", { name });
     await dialog.waitFor();
     if (name === "Diary") await page.locator("article").first().waitFor();
+    if (name === "World pulse") {
+      await dialog.locator(".pulse-grid").waitFor();
+      const txt = (await dialog.textContent()) || "";
+      assert.ok(txt.includes("Living"));
+      assert.equal(/(groq|opencode|gpt-oss|gemini|mistral)/i.test(txt), false);
+    }
     if (name === "Wildlife") {
       await page.getByPlaceholder("Find an animal or species").fill("Elephant");
       await page.locator("details .row").first().click();
@@ -45,6 +52,10 @@ try {
     } else await page.keyboard.press("Escape");
     await dialog.waitFor({ state: "hidden" });
   }
+  const docsHtml = await (await page.request.get(base + "/docs")).text();
+  assert.ok(docsHtml.includes("Hilltop Lookout"));
+  assert.equal(docsHtml.includes("Reed Marsh"), false);
+  assert.equal(docsHtml.includes("Fig Grove"), false);
   await button("Sound").click();
   await button("Mute").click();
   await button("Aerial view").click();

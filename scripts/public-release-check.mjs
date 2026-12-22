@@ -37,10 +37,12 @@ export const SECRET_PATTERNS = [
   { name: "private key block", re: /-----BEGIN [A-Z ]*PRIVATE KEY-----/g },
   { name: "SSH key material", re: /ssh-(?:ed25519|rsa|ecdsa) [A-Za-z0-9+/=]{20,}/g },
   { name: "Slack token", re: /xox[baprs]-[A-Za-z0-9-]{10,}/g },
+  { name: "Groq API key (gsk_)", re: /\bgsk_[A-Za-z0-9]{20,}/g },
+  { name: "OpenCode API key (oc_sk_)", re: /\boc_sk_[A-Za-z0-9_-]{20,}/g },
   { name: "Google API key", re: /AIza[0-9A-Za-z_-]{30,}/g },
   {
     name: "hardcoded secret value",
-    re: /(?:ADMIN_SECRET|OPENAI_API_KEY|TURNSTILE_SECRET|TURNSTILE_SITE_KEY|GROQ_API_KEY|OPENCODE_API_KEY|ALERT_WEBHOOK_URL)\s*[:=]\s*["']?[A-Za-z0-9_\-+/=]{12,}/g,
+    re: /(?:ADMIN_SECRET|OPENAI_API_KEY|TURNSTILE_SECRET|TURNSTILE_SITE_KEY|GROQ_API_KEY(?:_2|_KEYS)?|OPENCODE_API_KEY(?:_2|_KEYS)?|GEMINI_API_KEY|OPENROUTER_API_KEY|MISTRAL_API_KEY|AI_API_KEY|ALERT_WEBHOOK_URL)\s*[:=]\s*["']?[A-Za-z0-9_\-+/=]{12,}/g,
   },
 ];
 

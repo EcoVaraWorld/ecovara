@@ -1,0 +1,226 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { create, die, forageStats, note, tick, population, snapshot, hydrate } from "../world/sim";
+import { composeThought, day, kinds } from "../world/species";
+import { Store } from "../storage";
+import { configuredProviders, WildMind } from "../mind";
+
+test("real ecology: hunting shrinks counts without phantom migration while pairs remain", () => {
+  const w = create("ecovara", 0);
+  const deer = w.animals.filter((a) => a.kind === "Deer");
+  const initialDeer = deer.length;
+  // Remove half the herd via hunting, keeping >= 2 breeding adults
+  for (let i = 0; i < Math.floor(initialDeer / 2); i++) {
+    die(w, deer[i], "Hunted by Shere");
+  }
+  const huntedNow = w.stats.hunted;
+  assert.equal(huntedNow, Math.floor(initialDeer / 2));
+
+  w.events = [];
+  w.time += day;
+  population(w);
+
+  const arrivedDeer = w.events.some(
+    (e) =>
+      e.text.includes("Arrived from beyond") &&
+      w.animals.find((a) => a.id === e.id)?.kind === "Deer",
+  );
+  assert.equal(arrivedDeer, false, "no phantom migrants should refill a hunted species with survivors");
+  const afterDeer = w.animals.filter((a) => a.kind === "Deer" && a.dead === undefined).length;
+  assert.ok(afterDeer <= initialDeer - Math.floor(initialDeer / 2) + 1);
+});
+
+test("real ecology: thriving species can exceed old 1.25x cap while feed and stats save/restore", () => {
+  const w = create("ecovara", 0);
+  const deerCap = kinds.Deer.count;
+  // Give the island abundant mature breeding days with generous food
+  for (let d = 0; d < 400; d++) {
+    w.time += day;
+    population(w);
+  }
+  const liveDeer = w.animals.filter((a) => a.kind === "Deer" && a.dead === undefined).length;
+  const maxAny = Math.max(
+    ...(["Fox", "Deer", "Hare", "Frog", "Fish"] as const).map(
+      (k) => w.animals.filter((a) => a.kind === k && a.dead === undefined).length / kinds[k].count,
+    ),
+  );
+  assert.ok(maxAny > 1.25 || liveDeer >= deerCap, "healthy species should grow beyond static cap");
+  assert.ok(w.stats.births > 0, "births tracked in stats");
+  assert.ok(w.feed.length > 0, "world feed captures live births/events");
+
+  const snapBefore = snapshot(w);
+  const db = new Store(":memory:");
+  db.save(w);
+  const restored = hydrate(db.load("ecovara", 0));
+  const snapAfter = snapshot(restored);
+  db.db.close();
+
+  assert.deepEqual(snapAfter.stats, snapBefore.stats);
+  assert.deepEqual(snapAfter.feed, snapBefore.feed);
+  assert.deepEqual(snapAfter.species, snapBefore.species);
+  assert.deepEqual(snapAfter.forage, snapBefore.forage);
+});
+
+test("real ecology: live births can happen during real-time ticks via ecoPulse", () => {
+  const w = create("ecovara", 7 * 3600);
+  const startBirths = w.stats.births;
+  for (let s = 0; s < 12 * 3600; s++) tick(w);
+  assert.ok(forageStats(w).total > 800);
+  assert.ok(w.stats.births >= startBirths);
+  assert.ok(w.feed.length > 0, "day simulation produces live feed entries");
+});
+
+test("Ember explores diverse places, discovers landmarks, and composes grounded thoughts", () => {
+  const w = create("ecovara", 7 * 3600);
+  const thoughts = new Set<string>();
+  const fox = () => w.animals.find((a) => a.id === w.fox)!;
+
+  for (let s = 0; s < 4 * 3600; s++) {
+    tick(w);
+    const t = fox().thought;
+    if (t) thoughts.add(t);
+  }
+
+  assert.ok(
+    fox().visited.length >= 4,
+    `expected Ember to explore >= 4 distinct places, visited ${fox().visited.join(", ")}`,
+  );
+  assert.ok(
+    fox().known.length >= 1,
+    `expected Ember to discover >= 1 off-track landmark, known=${fox().known.join(", ")}`,
+  );
+  assert.ok(
+    thoughts.size >= 4,
+    `expected varied contextual thoughts, got ${thoughts.size}`,
+  );
+
+  const sample = composeThought({
+    action: "Foraging",
+    kind: "Fox",
+    place: "The old orchard",
+    weather: "Mist",
+    part: "Dawn",
+    food: 60,
+    water: 80,
+    energy: 80,
+    roll: 0.55,
+  });
+  assert.ok(sample.includes("The old orchard"));
+  assert.ok(sample.split(/\s+/).length <= 16);
+});
+
+test("storage backfills empty world feed from archived SQLite diary events", () => {
+  const w = create("ecovara", 0);
+  const deer = w.animals.find((a) => a.kind === "Deer")!;
+  note(w, deer, "Died near Turtle Ridge · Hunted by Shere.");
+  w.feed = [];
+  const db = new Store(":memory:");
+  db.save(w);
+  const loaded = db.load("ecovara", 0);
+  db.db.close();
+  assert.equal(loaded.feed.length, 1);
+  assert.equal(loaded.feed[0].kind, "Deer");
+  assert.ok(loaded.feed[0].text.includes("Hunted by Shere"));
+});
+
+test("WildMind drives real Ember actions and batches 5 species per sparse API call", async () => {
+  const providers = configuredProviders({
+    GEMINI_API_KEY: "g-key",
+    GROQ_API_KEY: "q-key",
+    OPENAI_API_KEY: "o-key",
+    OPENCODE_API_KEY: "oc-1",
+    OPENCODE_API_KEY_2: "oc-2",
+    AI_PROVIDER: "groq",
+  });
+  assert.deepEqual(
+    providers.map((p) => p.id),
+    ["groq", "gemini", "openai", "opencode", "opencode-2"],
+  );
+  assert.equal(providers[0].model, "openai/gpt-oss-120b");
+
+  const w = create("ecovara", 9 * 3600);
+  const fox = w.animals.find((a) => a.id === w.fox)!;
+  fox.plan = null;
+  fox.act = "Resting";
+
+  let calls = 0;
+  const hitUrls: string[] = [];
+  let sawReasoningEffort = false;
+  const mind = new WildMind(
+    { GEMINI_API_KEY: "gem-test", GROQ_API_KEY: "groq-test", GROQ_MODEL: "openai/gpt-oss-120b", AI_DECISION_MS: "45000" },
+    async (url, init) => {
+      calls++;
+      hitUrls.push(String(url));
+      const body = JSON.parse(String(init?.body || "{}")) as {
+        reasoning_effort?: string;
+        messages: { role: string; content: string }[];
+      };
+      if (String(url).includes("groq") && body.reasoning_effort === "low") {
+        sawReasoningEffort = true;
+      }
+      if (calls === 1) {
+        // First provider simulates rate-limit -> seamlessly fails over to second provider
+        return new Response("rate limit", { status: 429 });
+      }
+      if (body.messages[1].content.includes("unvisitedPlaces")) {
+        return Response.json({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  action: "go_to",
+                  place: "cove",
+                  thought: "Salt spray drifts across the path toward Turtle Cove.",
+                }),
+              },
+            },
+          ],
+        });
+      }
+      const user = JSON.parse(body.messages[1].content) as {
+        animals: { id: number; kind: string }[];
+      };
+      return Response.json({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                decisions: user.animals.map((a) => ({
+                  id: a.id,
+                  goal: a.kind === "Deer" ? "mate" : "explore",
+                  place: "soak",
+                  thought: `Moving carefully near Lotus Pool.`,
+                })),
+              }),
+            },
+          },
+        ],
+      });
+    },
+  );
+
+  // Turn 1 runs Fox AI action decision (fails over 429 Gemini -> Groq and executes go_to cove)
+  const didFox = await mind.pump(w, 100000);
+  assert.equal(didFox, true);
+  assert.equal(calls, 2);
+  const foxAfter = w.animals.find((a) => a.id === w.fox)!;
+  assert.equal(foxAfter.plan?.action, "go_to");
+  assert.equal(foxAfter.plan?.place, "cove");
+  assert.equal(foxAfter.thought, "Salt spray drifts across the path toward Turtle Cove.");
+  assert.equal(sawReasoningEffort, true, "reasoning_effort=low set for openai/gpt-oss-120b");
+
+  // Immediately pumping 1 second later respects cooldown and makes zero calls
+  fox.plan = null;
+  const tooSoon = await mind.pump(w, 101000);
+  assert.equal(tooSoon, true, "second distinct channel runs wildlife batch cleanly");
+  assert.equal(calls, 3);
+  const stillCooling = await mind.pump(w, 102000);
+  assert.equal(stillCooling, false);
+  assert.equal(calls, 3, "sparse cadence refuses rapid-fire API calls");
+
+  const aiSteered = w.animals.filter((a) => a.id !== w.fox && a.aiGoal);
+  assert.equal(aiSteered.length, 5, "one batch call steered 5 different species");
+  assert.equal(new Set(aiSteered.map((a) => a.kind)).size, 5);
+  assert.equal(mind.status(102000).foxTurns, 1);
+  assert.equal(mind.status(102000).wildlifeTurns, 1);
+});

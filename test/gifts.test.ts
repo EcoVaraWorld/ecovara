@@ -17,6 +17,7 @@ import {
   checkLetter,
   readVerdict,
   giftNews,
+  judgeGift,
   type Gift,
 } from "../world/gifts";
 import {
@@ -239,5 +240,136 @@ test("storage: gifts, counts, marks wiped with the day, and the world secret", (
   assert.equal(store.gift("b")!.shown, false);
   assert.equal(store.giftPicture("b"), null);
   assert.equal(store.removeGift("missing"), null);
+  store.db.close();
+});
+
+test("gifts judge: note/picture verdicts, food rejection, and retry behavior", async () => {
+  const store = new Store(":memory:");
+  const noteGift: Gift = {
+    id: "g-note",
+    kind: "note",
+    from: "Kiran",
+    note: "A flat smooth river stone for your hollow.",
+    caption: "",
+    place: "office",
+    leftAt: 1000,
+    day: 1,
+    state: "waiting",
+    shown: true,
+    pictured: false,
+    mark: "m",
+    markDay: "2026-01-01",
+    visitor: "v1",
+    tries: 0,
+  };
+  const picGift: Gift = {
+    ...noteGift,
+    id: "g-pic",
+    kind: "picture",
+    note: "",
+    pictured: true,
+    leftAt: 2000,
+  };
+  store.addGift(noteGift, null);
+  store.addGift(picGift, stripJpeg(jpeg()));
+
+  const resNote = await judgeGift({
+    gift: noteGift,
+    foxName: "Ember",
+    apiKey: "test-key",
+    fetchFn: async () =>
+      new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  fit: true,
+                  food: false,
+                  keep: true,
+                  caption: "a smooth river stone",
+                }),
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+  });
+  assert.equal(resNote.ok, true);
+  if (resNote.ok) {
+    assert.equal(resNote.state, "kept");
+    assert.ok(resNote.line.includes("Kiran left a note"));
+    store.updateGift(noteGift.id, { state: resNote.state, caption: resNote.verdict.caption });
+  }
+  assert.deepEqual(store.keptGifts().map((g) => g.id), ["g-note"]);
+
+  let sentImageUrl = "";
+  const resPic = await judgeGift({
+    gift: picGift,
+    picture: store.giftPicture(picGift.id),
+    foxName: "Ember",
+    apiKey: "test-key",
+    fetchFn: async (_url, init) => {
+      const parsed = JSON.parse(String(init?.body || "{}")) as {
+        messages: { role: string; content: unknown }[];
+      };
+      const parts = parsed.messages[1].content as { type: string; image_url?: { url: string } }[];
+      sentImageUrl = parts[1]?.image_url?.url || "";
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  fit: true,
+                  food: false,
+                  keep: true,
+                  caption: "sunlit moss on wet stones",
+                }),
+              },
+            },
+          ],
+        }),
+        { status: 200 },
+      );
+    },
+  });
+  assert.ok(sentImageUrl.startsWith("data:image/jpeg;base64,"));
+  assert.equal(resPic.ok, true);
+  if (resPic.ok) assert.ok(resPic.line.includes("sunlit moss on wet stones"));
+
+  const foodRes = await judgeGift({
+    gift: noteGift,
+    apiKey: "test-key",
+    fetchFn: async () =>
+      new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({ fit: true, food: true, keep: false, caption: "berries" }),
+              },
+            },
+          ],
+        }),
+        { status: 200 },
+      ),
+  });
+  assert.equal(foodRes.ok && foodRes.state, "food");
+
+  const errRetry = await judgeGift({
+    gift: { ...noteGift, tries: 0 },
+    apiKey: "test-key",
+    fetchFn: async () => new Response("oops", { status: 502 }),
+  });
+  assert.deepEqual(errRetry, { ok: false, retry: true, why: "http:502" });
+
+  const errStop = await judgeGift({
+    gift: { ...noteGift, tries: 2 },
+    apiKey: "test-key",
+    fetchFn: async () => new Response("oops", { status: 502 }),
+  });
+  assert.deepEqual(errStop, { ok: false, retry: false, why: "http:502" });
   store.db.close();
 });
