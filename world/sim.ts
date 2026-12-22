@@ -131,6 +131,7 @@ export type World = {
   feed: FeedEntry[];
   stats: { births: number; deaths: number; hunted: number };
   serial: number;
+  aiFoxReadyUntil?: number;
 };
 export const hour = (w: World) => ((w.origin + w.time) % day) / 3600;
 const pick = <T>(list: T[], v: number) => list[Math.floor(list.length * v)];
@@ -472,6 +473,16 @@ export function ecoPulse(w: World) {
     }
   for (const k of names) {
     const liveList = byKind.get(k)!;
+    if (liveList.length === 1 && w.time % 1800 === 0 && totalLive < 252) {
+      const u = hash(w.seed, k, w.time, "pair-arrival");
+      if (u < 0.35) {
+        const migrant = spawn(w, k, homeFor(k, w.nextId, w), [], true);
+        migrant.female = !liveList[0].female;
+        feedNote(w, migrant, "Arrived from beyond the forest boundary.");
+        liveList.push(migrant);
+        totalLive++;
+      }
+    }
     if (liveList.length < 2) continue;
     const s = kinds[k];
     const wide =
@@ -514,7 +525,7 @@ export function population(w: World) {
       feedNote(w, migrant, "Arrived from beyond the forest boundary.");
       liveList.push(migrant);
       totalLive++;
-    } else if (liveList.length === 1 && u < 0.25 && totalLive < 260) {
+    } else if (liveList.length === 1 && u < 0.75 && totalLive < 260) {
       const migrant = spawn(w, k, homeFor(k, w.nextId, w), [], true);
       migrant.female = !liveList[0].female;
       feedNote(w, migrant, "Arrived from beyond the forest boundary.");
@@ -565,7 +576,7 @@ function finish(w: World, a: Animal) {
       a.food = clamp(a.food + 49, 0, 100);
       a.learned = spot(a);
       const baseHours =
-        w.season === 1 ? 8 : w.season === 2 ? 2.5 : w.season === 0 ? 3.5 : 4.5;
+        w.season === 1 ? 11 : w.season === 2 ? 3.5 : w.season === 0 ? 5 : 6.5;
       const weatherScale =
         w.weather === 4
           ? 0.65
@@ -772,7 +783,7 @@ function settle(w: World) {
       }
   }
 }
-function decide(w: World, a: Animal, near: Animal[]) {
+function decide(w: World, a: Animal, near: Animal[], counts?: Map<Kind, number>) {
   const s = kinds[a.kind],
     h = hour(w),
     night = h < 5.5 || h > 18.75,
@@ -818,6 +829,7 @@ function decide(w: World, a: Animal, near: Animal[]) {
   }
   a.safety = clamp(a.safety + dt / 5, 0, 100);
   if (a.avoid && dist(a, a.avoid) > 26 && a.safety > 75) delete a.avoid;
+  const ownCount = counts?.get(a.kind) ?? 10;
   const danger = nearest(
     a,
     near.filter(
@@ -826,7 +838,10 @@ function decide(w: World, a: Animal, near: Animal[]) {
         live(b) &&
         (b.food < 53 || b.kind === "Tiger" || b.kind === "Crocodile"),
     ),
-    (night ? 8 : 12) * (1.2 - 0.44 * a.bold) * (w.weather === 2 ? 0.65 : 1),
+    (night ? 8 : 12) *
+      (1.2 - 0.44 * a.bold) *
+      (w.weather === 2 ? 0.65 : 1) *
+      (ownCount <= 3 ? 1.35 : 1),
   );
   const signal = near.find(
     (b) => b.alarm > w.time && b.id !== a.id && b.avoid && dist(a, b) < 7,
@@ -979,20 +994,30 @@ function decide(w: World, a: Animal, near: Animal[]) {
   if (a.water < (hasAiGoal && a.aiGoal === "drink" ? 72 : 36) && water && act(w, a, "Drinking", 30, water)) return;
   if (a.food < (hasAiGoal && (a.aiGoal === "forage" || a.aiGoal === "hunt") ? 76 : 52)) {
     if (a.cache && act(w, a, "Retrieving", 20, a.cache)) return;
-    const prey = nearest(
-      a,
-      near.filter(
-        (b) =>
-          live(b) &&
-          canHunt(a.kind, b.kind) &&
-          !(
-            kinds[b.kind].mode === "air" &&
-            b.act === "Flying" &&
-            s.mode !== "air"
-          ),
-      ),
-      26,
+    const candidates = near.filter(
+      (b) =>
+        live(b) &&
+        canHunt(a.kind, b.kind) &&
+        ((counts?.get(b.kind) ?? 5) > 1 || a.food < 14) &&
+        !(
+          kinds[b.kind].mode === "air" &&
+          b.act === "Flying" &&
+          s.mode !== "air"
+        ),
     );
+    let prey: Animal | undefined;
+    let bestScore = Infinity;
+    for (const b of candidates) {
+      const d = dist(a, b);
+      if (d >= 26) continue;
+      const kc = counts?.get(b.kind) ?? 5;
+      const abundance = kc <= 3 ? 0.42 : kc >= kinds[b.kind].count ? 1.35 : 1;
+      const score = d / abundance;
+      if (score < bestScore) {
+        bestScore = score;
+        prey = b;
+      }
+    }
     if (
       prey &&
       u(86) < (s.diet === "hunter" ? 0.62 : 0.09) &&
@@ -1125,12 +1150,12 @@ function decide(w: World, a: Animal, near: Animal[]) {
     );
     return;
   }
-  const roaming = s.diet === "hunter" || a.kind === "Fox" || a.food < 42,
-    radius = a.food < 36 ? 56 : roaming ? 42 : 24;
+  const roaming = s.diet === "hunter" || a.kind === "Fox" || a.food < 48,
+    radius = a.food < 48 ? 64 : roaming ? 42 : 24;
   for (let i = 0; i < 6; i++) {
     const ang = u(i + 11) * Math.PI * 2,
       d = (5 + u(i + 20) * 11) * (0.75 + a.curiosity * 0.5);
-    const center = a.food < 36 ? a : dist(a, a.home) > radius ? a.home : a;
+    const center = a.food < 48 ? a : dist(a, a.home) > radius ? a.home : a;
     const dest = p(center.x + Math.sin(ang) * d, center.z + Math.cos(ang) * d);
     if (a.avoid && dist(dest, a.avoid) < 8) continue;
     if (
@@ -1167,8 +1192,11 @@ export function tick(w: World) {
   if ((w.time + w.origin) % day === 0) population(w);
   else if (w.time % 180 === 0) ecoPulse(w);
   const cells = new Map<number, Animal[]>();
+  const counts = new Map<Kind, number>();
+  for (const k of names) counts.set(k, 0);
   for (const a of w.animals)
     if (live(a)) {
+      counts.set(a.kind, (counts.get(a.kind) ?? 0) + 1);
       const k = cell(a);
       if (!cells.has(k)) cells.set(k, []);
       cells.get(k)!.push(a);
@@ -1182,7 +1210,7 @@ export function tick(w: World) {
           const c = cells.get(key + i + j * 32);
           if (c) near.push(...c);
         }
-      decide(w, a, near);
+      decide(w, a, near, counts);
     }
   settle(w);
 }

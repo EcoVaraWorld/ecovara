@@ -43,13 +43,24 @@ export function configuredProviders(
     });
 
   const groqKeys = splitKeys(env.GROQ_API_KEY, env.GROQ_API_KEY_2, env.GROQ_API_KEYS);
+  const groqModels = (env.GROQ_MODEL || "openai/gpt-oss-20b")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
   groqKeys.forEach((key, idx) =>
-    list.push({
-      id: idx === 0 ? "groq" : `groq-${idx + 1}`,
-      url: "https://api.groq.com/openai/v1/chat/completions",
-      key,
-      model: env.GROQ_MODEL || "openai/gpt-oss-120b",
-    }),
+    groqModels.forEach((model, mIdx) =>
+      list.push({
+        id:
+          idx === 0 && mIdx === 0
+            ? "groq"
+            : mIdx === 0
+              ? `groq-${idx + 1}`
+              : `groq-${idx + 1}-m${mIdx + 1}`,
+        url: "https://api.groq.com/openai/v1/chat/completions",
+        key,
+        model,
+      }),
+    ),
   );
 
   if (env.OPENAI_API_KEY)
@@ -318,6 +329,7 @@ export class Voice {
 }
 
 export type DecisionRecord = {
+  id?: number;
   who: string;
   kind: string;
   provider: string;
@@ -369,12 +381,19 @@ export class WildMind {
 
   providers(now = Date.now()): ProviderSpec[] {
     return configuredProviders(this.env).filter(
-      (p) => (this.skipUntil.get(p.id) ?? 0) <= now,
+      (p) => (this.skipUntil.get(`${p.id}:${p.model}`) ?? 0) <= now,
     );
   }
 
   enabled() {
     return configuredProviders(this.env).length > 0;
+  }
+
+  readyForFox(w: World, now = Date.now()) {
+    if (this.busy || !this.providers(now).length || now < this.nextFoxAt)
+      return false;
+    const fox = w.animals.find((a) => a.id === w.fox && a.dead === undefined);
+    return !!(fox && fox.act !== "Sleeping");
   }
 
   status(now = Date.now()) {
@@ -395,9 +414,8 @@ export class WildMind {
 
   /** Safe public status without exposing backend AI provider names or model strings. */
   publicStatus(now = Date.now()) {
-    const all = configuredProviders(this.env);
     return {
-      active: this.providers(now).length > 0 || all.length > 0,
+      active: this.providers(now).length > 0,
       intervalMs: this.intervalMs(),
       foxTurns: this.foxTurns,
       wildlifeTurns: this.wildlifeTurns,
@@ -406,7 +424,8 @@ export class WildMind {
       recent: this.recent
         .slice(-8)
         .reverse()
-        .map(({ who, kind, summary, at }) => ({
+        .map(({ id, who, kind, summary, at }) => ({
+          id,
           who,
           kind,
           summary,
@@ -452,8 +471,8 @@ export class WildMind {
             messages,
           }),
         });
-        if ([401, 403, 429].includes(res.status)) {
-          this.skipUntil.set(spec.id, now + 30 * 60 * 1000);
+        if ([401, 403, 404, 429].includes(res.status)) {
+          this.skipUntil.set(`${spec.id}:${spec.model}`, now + 30 * 60 * 1000);
           continue;
         }
         if (!res.ok) continue;
@@ -569,8 +588,13 @@ export class WildMind {
       req = { action: act as "use_place" };
     }
 
-    if (!req) return false;
+    if (!req) {
+      delete w.aiFoxReadyUntil;
+      return false;
+    }
+    if (fox.plan?.action === "wait") fox.plan = null;
     const res = applyAction(w, fox, req);
+    delete w.aiFoxReadyUntil;
     const thought = typeof data.thought === "string" ? check(data.thought) : undefined;
     if (thought) {
       fox.thought = thought;
@@ -582,14 +606,18 @@ export class WildMind {
     this.lastAt = w.time;
     this.lastProvider = spec.id;
     this.lastModel = spec.model;
+    const cleanReason = res.ok
+      ? ""
+      : res.reason.split(".")[0].trim().slice(0, 46);
     this.pushRecord({
+      id: fox.id,
       who: fox.name,
       kind: "Fox",
       provider: spec.id,
       model: spec.model,
       summary: res.ok
         ? `${req.action}${"place" in req && req.place ? " -> " + places[req.place].name : "landmark" in req && req.landmark ? " -> " + offTrack[req.landmark].name : ""}`
-        : `tried ${req.action} (${res.reason.slice(0, 32)})`,
+        : `tried ${req.action} (${cleanReason})`,
       at: w.time,
     });
     return true;
@@ -686,6 +714,7 @@ export class WildMind {
       if (goal || thought) {
         applied++;
         this.pushRecord({
+          id: animal.id,
           who: animal.name,
           kind: animal.kind,
           provider: spec.id,

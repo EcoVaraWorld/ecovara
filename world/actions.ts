@@ -988,6 +988,23 @@ function goUse(w: World, a: Animal, target: PlaceId): boolean {
 
 /** The scripted stand-in: tends the lowest need, wanders, shelters from rain, says nothing. */
 function standIn(w: World, a: Animal) {
+  // emergency rest when a sleep has been missed (once every four hours at most)
+  if (a.energy < 9 && !cooled(a, "nap", w)) {
+    startNap(w, a);
+    return;
+  }
+  if (
+    w.aiFoxReadyUntil &&
+    w.time < w.aiFoxReadyUntil &&
+    a.water >= 28 &&
+    a.food >= 20 &&
+    a.energy >= 12
+  ) {
+    a.act = "Watching";
+    a.doing = "Deciding what to do next";
+    a.next = w.time + 3;
+    return;
+  }
   const lm = a.landmark ? offTrack[a.landmark] : null;
   const tideNow = tide(clockOf(w), w.seed);
   if (lm) {
@@ -1022,11 +1039,6 @@ function standIn(w: World, a: Animal) {
       return;
     }
     applyAction(w, a, { action: "wait", minutes: 2 });
-    return;
-  }
-  // emergency rest when a sleep has been missed (once every four hours at most)
-  if (a.energy < 9 && !cooled(a, "nap", w)) {
-    startNap(w, a);
     return;
   }
   const place = places[a.here];

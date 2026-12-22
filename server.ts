@@ -1072,15 +1072,19 @@ setInterval(() => {
   const gap = lastTickMs - before;
   if (gap > 10 * 60 * 1000)
     void watchSay("the world loop stalled for " + Math.round(gap / 60000) + " minutes");
+  const paused = pausedSince() > 0;
+  const nowMs = Date.now();
+  if (!paused && wildMind.readyForFox(w, nowMs)) {
+    w.aiFoxReadyUntil = w.time + 15;
+  }
   const start = w.events.length;
   tick(w);
-  const paused = pausedSince() > 0;
   if (!paused) {
     if (wildMind.enabled()) {
-      void wildMind.pump(w, Date.now());
+      void wildMind.pump(w, nowMs);
     } else {
       for (let i = start; i < w.events.length; i++) voice.offer(w, w.events[i]);
-      void voice.pump(w, Date.now());
+      void voice.pump(w, nowMs);
     }
     if (w.time % 5 === 0) void pumpJudge();
     if (voice.failures >= 5) void watchSay("five turns in a row came back without a line");

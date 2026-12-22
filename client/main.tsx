@@ -70,6 +70,7 @@ type AiStatus = {
   failures: number;
   lastAt: number;
   recent: {
+    id?: number;
     who: string;
     kind: string;
     summary: string;
@@ -313,6 +314,12 @@ function age(a: Animal | Visible, t: number) {
     ? Math.floor(n / day) + " days"
     : (n / year).toFixed(1) + " years";
 }
+function lifeStage(a: Animal | Visible, t: number) {
+  const elapsed = ((a as Animal).dead ?? t) - a.born;
+  if (elapsed < Math.min(year * 4, a.life * 0.12)) return "Young";
+  if (elapsed >= a.life * 0.8) return "Elder";
+  return "Adult";
+}
 function MapView({
   data,
   a,
@@ -340,12 +347,18 @@ function MapView({
                   : "#88a751";
         ctx.fillRect(220 + x * 2, 220 + z * 2, 2, 2);
       }
-    for (const b of [...data.animals, a]) {
-      ctx.fillStyle = b === a ? "#ffae39" : "#ffffffae";
+    for (const b of data.animals) {
+      if (b === a) continue;
+      const predator = kinds[b.kind].diet === "hunter";
+      ctx.fillStyle = predator ? "#f08d6c" : "#ffffffc4";
       ctx.beginPath();
-      ctx.arc(220 + b.x * 2, 220 + b.z * 2, b === a ? 7 : 2, 0, Math.PI * 2);
+      ctx.arc(220 + b.x * 2, 220 + b.z * 2, predator ? 2.8 : 2, 0, Math.PI * 2);
       ctx.fill();
     }
+    ctx.fillStyle = "#ffae39";
+    ctx.beginPath();
+    ctx.arc(220 + a.x * 2, 220 + a.z * 2, 7, 0, Math.PI * 2);
+    ctx.fill();
   }, [data, a]);
   return (
     <>
@@ -362,7 +375,9 @@ function MapView({
           });
         }}
       />
-      <p>The gold marker is {a.name}. Choose a place to visit.</p>
+      <p>
+        Gold is {a.name} · coral marks predators · white marks wildlife. Click map or landmark to fly there.
+      </p>
       {landmarks.map((l) => (
         <button className="row" key={l.name} onClick={() => go(l)}>
           <MapPin size={17} />
@@ -449,7 +464,7 @@ function Details({
             <Portrait a={person} />
             <div>
               <h3>{person.name}</h3>
-              {person.kind} · {age(person, data.time)}
+              {person.kind} · {lifeStage(person, data.time)} · {age(person, data.time)}
             </div>
           </div>
         )}
@@ -733,14 +748,24 @@ function Details({
                 )}
                 {!!data.ai?.recent?.length && (
                   <div className="pulse-ai-list">
-                    {data.ai.recent.slice(0, 4).map((r, i) => (
-                      <div key={i} className="pulse-ai-row">
-                        <span>
-                          <b>{r.who}</b> ({r.kind}) · {r.summary}
-                        </span>
-                        <small>{formatClock(data.origin + r.at)}</small>
-                      </div>
-                    ))}
+                    {data.ai.recent.slice(0, 4).map((r, i) => {
+                      const targetId =
+                        r.id && livingIds.has(r.id) ? r.id : undefined;
+                      return (
+                        <button
+                          key={i}
+                          type="button"
+                          className="pulse-ai-row"
+                          disabled={!targetId}
+                          onClick={() => targetId && select(targetId)}
+                        >
+                          <span>
+                            <b>{r.who}</b> ({r.kind}) · {r.summary}
+                          </span>
+                          <small>{formatClock(data.origin + r.at)}</small>
+                        </button>
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -939,7 +964,40 @@ function App() {
     [audio, setAudio] = useState(false),
     [offline, disconnect] = useState(false),
     [error, setError] = useState(false),
-    [copied, setCopied] = useState(false);
+    [copied, setCopied] = useState(false),
+    [toast, setToast] = useState<{
+      id: number;
+      key: string;
+      text: string;
+      name: string;
+      kind: string;
+    } | null>(null);
+  const seenFeedKey = useRef("");
+  const mountedFeed = useRef(false);
+  useEffect(() => {
+    const top = data?.feed?.[0];
+    if (!top) return;
+    if (!mountedFeed.current) {
+      mountedFeed.current = true;
+      seenFeedKey.current = top.key;
+      return;
+    }
+    if (seenFeedKey.current !== top.key) {
+      seenFeedKey.current = top.key;
+      setToast({
+        id: top.id,
+        key: top.key,
+        name: top.name,
+        kind: top.kind,
+        text: top.text,
+      });
+    }
+  }, [data?.feed?.[0]?.key]);
+  useEffect(() => {
+    if (!toast) return;
+    const t = window.setTimeout(() => setToast(null), 9000);
+    return () => window.clearTimeout(t);
+  }, [toast]);
   const id = useRef(0),
     lastFox = useRef(0),
     copyTimer = useRef(0);
@@ -1152,6 +1210,30 @@ function App() {
               </span>
             </div>
           )}
+          {toast && !panel && (
+            <div className="live-toast glass" role="status">
+              <button
+                type="button"
+                className="live-toast-go"
+                onClick={() => {
+                  const alive = data.animals.some((x) => x.id === toast.id);
+                  if (alive) select(toast.id);
+                  else show("World pulse");
+                  setToast(null);
+                }}
+              >
+                <b>{toast.name}</b> ({toast.kind}) · {toast.text}
+              </button>
+              <button
+                type="button"
+                aria-label="Dismiss event"
+                className="live-toast-x"
+                onClick={() => setToast(null)}
+              >
+                <X size={14} />
+              </button>
+            </div>
+          )}
           <nav className="glass">
             {tabs.map(([name, Icon]) => (
               <Button
@@ -1163,7 +1245,7 @@ function App() {
               />
             ))}
           </nav>
-          <div className="camera">
+          <div className={"camera" + (panel && panel !== "Roadmap" ? " shifted" : "")}>
             <div className="glass zoom">
               <Button
                 name="Zoom in"

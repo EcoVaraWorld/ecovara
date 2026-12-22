@@ -136,7 +136,12 @@ test("WildMind drives real Ember actions and batches 5 species per sparse API ca
     providers.map((p) => p.id),
     ["groq", "gemini", "openai", "opencode", "opencode-2"],
   );
-  assert.equal(providers[0].model, "openai/gpt-oss-120b");
+  assert.equal(providers[0].model, "openai/gpt-oss-20b");
+  const multiModelGroq = configuredProviders({
+    GROQ_API_KEY: "q-key",
+    GROQ_MODEL: "openai/gpt-oss-20b,qwen/qwen3.8-27b,openai/gpt-oss-120b",
+  });
+  assert.equal(multiModelGroq.length, 3);
 
   const w = create("ecovara", 9 * 3600);
   const fox = w.animals.find((a) => a.id === w.fox)!;
@@ -223,4 +228,30 @@ test("WildMind drives real Ember actions and batches 5 species per sparse API ca
   assert.equal(new Set(aiSteered.map((a) => a.kind)).size, 5);
   assert.equal(mind.status(102000).foxTurns, 1);
   assert.equal(mind.status(102000).wildlifeTurns, 1);
+
+  // Holding standIn via aiFoxReadyUntil allows WildMind.planFox to fire without standIn stealing the turn
+  w.time += 100;
+  foxAfter.plan = null;
+  foxAfter.act = "Resting";
+  w.aiFoxReadyUntil = w.time + 15;
+  tick(w);
+  assert.equal(foxAfter.plan, null, "standIn should hold cleanly while AI decision is ready");
+  assert.equal(foxAfter.doing, "Deciding what to do next");
+  assert.equal(typeof mind.status(102000).recent[0].id, "number");
+});
+
+test("real ecology: scarce species protected at <=1 and solitary survivors recover a mate", () => {
+  const w = create("ecovara", 0);
+  const porcupines = w.animals.filter((a) => a.kind === "Porcupine");
+  for (let i = 1; i < porcupines.length; i++) die(w, porcupines[i], "Hunted by Shere");
+  assert.equal(
+    w.animals.filter((a) => a.kind === "Porcupine" && a.dead === undefined).length,
+    1,
+  );
+  for (let d = 0; d < 5; d++) {
+    w.time += day;
+    population(w);
+  }
+  const afterPorcupines = w.animals.filter((a) => a.kind === "Porcupine" && a.dead === undefined).length;
+  assert.ok(afterPorcupines >= 2, `solitary Porcupine should recover a mate cleanly, got ${afterPorcupines}`);
 });

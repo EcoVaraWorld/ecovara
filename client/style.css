@@ -514,9 +514,51 @@ progress::-webkit-progress-value {
 .pulse-ai-row {
   display: flex;
   justify-content: space-between;
+  align-items: center;
+  width: 100%;
+  text-align: left;
   gap: 8px;
   font-size: 12px;
-  padding: 3px 0;
+  padding: 4px 0;
+}
+.pulse-ai-row:not(:disabled):hover {
+  color: #ffe49e;
+}
+.pulse-ai-row:disabled {
+  cursor: default;
+  opacity: 0.78;
+}
+.live-toast {
+  position: fixed;
+  top: 112px;
+  left: 31px;
+  max-width: min(360px, calc(100vw - 64px));
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 12px;
+  font-size: 12px;
+  color: #fcf8e9;
+  border-radius: 20px;
+  z-index: 2;
+}
+.live-toast-go {
+  text-align: left;
+  line-height: 1.35;
+}
+.live-toast-go b {
+  color: #f7d795;
+  font-weight: 600;
+}
+.live-toast-x {
+  opacity: 0.75;
+  flex-shrink: 0;
+}
+.live-toast-x:hover {
+  opacity: 1;
+}
+.camera.shifted {
+  right: 416px;
 }
 .pulse-ai-row b {
   color: #f7d795;
@@ -783,6 +825,12 @@ aside.roadmap section {
   .camera {
     right: 15px;
     bottom: 96px;
+  }
+  .camera.shifted {
+    right: 15px;
+  }
+  .live-toast {
+    display: none;
   }
   .social {
     right: 15px;
