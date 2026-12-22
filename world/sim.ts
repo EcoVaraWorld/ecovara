@@ -241,24 +241,39 @@ function spawn(
   );
   return a;
 }
+const HOLLOW_AT = places.hollow.at;
+const HOLLOW_SANCTUARY = 7.5;
+const SLEEPER_MARGIN = 3.6;
+const inHollowSanctuary = (q: Point, r = HOLLOW_SANCTUARY) =>
+  dist(q, HOLLOW_AT) < r;
+const outsideHollowGrass = grass.filter(
+  (q) => !inHollowSanctuary(q, HOLLOW_SANCTUARY),
+);
+const safeHomeGrass = grass.filter((q) => !inHollowSanctuary(q, 11));
+const safeHomeBanks = banks.filter((q) => !inHollowSanctuary(q, 11));
+const safeHomePools = pools.filter((q) => !inHollowSanctuary(q, 11));
+
 function homeFor(k: Kind, n: number, w: World) {
   const s = kinds[k],
-    u = hash(w.seed, k, n, "home");
-  if (s.mode === "water") return pick(pools, u);
-  if (s.mode === "both" || s.diet === "fisher") return pick(banks, u);
+    u = hash(w.seed, k, n, "home"),
+    grassPool = k === "Fox" ? grass : safeHomeGrass,
+    bankPool = k === "Fox" ? banks : safeHomeBanks.length ? safeHomeBanks : banks,
+    poolPool = k === "Fox" ? pools : safeHomePools.length ? safeHomePools : pools;
+  if (s.mode === "water") return pick(poolPool, u);
+  if (s.mode === "both" || s.diet === "fisher") return pick(bankPool, u);
   if (s.social) {
     const center =
       k === "Elephant"
         ? p(9, -12)
         : k === "Deer"
-          ? p(12, 11)
-          : pick(grass, hash(w.seed, k, Math.floor(n / 7)));
+          ? p(22, 15)
+          : pick(grassPool, hash(w.seed, k, Math.floor(n / 7)));
     return nearest(
       p(center.x + u * 14 - 7, center.z + hash(w.seed, n) * 12 - 6),
-      grass,
+      grassPool,
     )!;
   }
-  return pick(grass, u);
+  return pick(grassPool, u);
 }
 // Bamboo grows only in the grove at Bamboo Bend; a species eats a bamboo item
 // only when its eats list names bamboo.
@@ -292,7 +307,7 @@ export function create(seed: string, origin: number) {
       if (kinds[kind].social && w.animals.some((a) => dist(a, q) < 1.35))
         q = homeFor(kind, i + 14, w);
       if (kind === "Fox" && !i) q = p(0, 10);
-      if (kind === "Deer" && i < 3) q = [p(6, 7), p(8, 8), p(10, 10)][i];
+      if (kind === "Deer" && i < 3) q = [p(16, 12), p(18, 14), p(20, 16)][i];
       if ((kind === "Tiger" || kind === "Leopard") && dist(q, p(0, 10)) < 34)
         q = p(-51, -30);
       spawn(w, kind, q, [], true);
@@ -313,7 +328,7 @@ export function create(seed: string, origin: number) {
     const pt =
       type === "insects" && i % 2
         ? pick(pools, hash(seed, "pool", i))
-        : pick(grass, hash(seed, "grass", i));
+        : pick(outsideHollowGrass, hash(seed, "grass", i));
     w.food.push({ ...spot(pt), type, ready: 0 });
   }
   seedBamboo(w);
@@ -776,9 +791,34 @@ function settle(w: World) {
               Math.max(1.2, Math.min(2.8, a.speed + b.speed)),
             ),
             ma = ra * ra,
-            mb = rb * rb;
-          shift(a, (dx * push * mb) / (ma + mb), (dz * push * mb) / (ma + mb));
-          shift(b, (-dx * push * ma) / (ma + mb), (-dz * push * ma) / (ma + mb));
+            mb = rb * rb,
+            aAsleep = a.act === "Sleeping" && !a.path.length,
+            bAsleep = b.act === "Sleeping" && !b.path.length;
+          if (aAsleep && !bAsleep) {
+            shift(b, -dx * push, -dz * push);
+          } else if (bAsleep && !aAsleep) {
+            shift(a, dx * push, dz * push);
+          } else if (aAsleep && bAsleep) {
+            if (a.id === w.fox && b.id !== w.fox)
+              shift(b, -dx * push, -dz * push);
+            else if (b.id === w.fox && a.id !== w.fox)
+              shift(a, dx * push, dz * push);
+            else {
+              shift(a, (dx * push * mb) / (ma + mb), (dz * push * mb) / (ma + mb));
+              shift(
+                b,
+                (-dx * push * ma) / (ma + mb),
+                (-dz * push * ma) / (ma + mb),
+              );
+            }
+          } else {
+            shift(a, (dx * push * mb) / (ma + mb), (dz * push * mb) / (ma + mb));
+            shift(
+              b,
+              (-dx * push * ma) / (ma + mb),
+              (-dz * push * ma) / (ma + mb),
+            );
+          }
         }
       }
   }
@@ -877,6 +917,69 @@ function decide(w: World, a: Animal, near: Animal[], counts?: Map<Kind, number>)
     foxDecide(w, a, dt);
     return;
   }
+  const nearSleeper = near.find(
+    (b) =>
+      b.id !== a.id &&
+      live(b) &&
+      b.act === "Sleeping" &&
+      !b.path.length &&
+      !canHunt(a.kind, b.kind) &&
+      dist(a, b) < SLEEPER_MARGIN,
+  );
+  const quietTarget = (pt: Point) =>
+    !inHollowSanctuary(pt) &&
+    !near.some(
+      (b) =>
+        b.id !== a.id &&
+        live(b) &&
+        b.act === "Sleeping" &&
+        !b.path.length &&
+        !canHunt(a.kind, b.kind) &&
+        dist(pt, b) < SLEEPER_MARGIN,
+    );
+  const stepAway = (ref: Point) => {
+    const moveAct =
+      s.mode === "air"
+        ? "Flying"
+        : s.mode === "water"
+          ? "Swimming"
+          : "Exploring";
+    if (!inHollowSanctuary(a.home, 10) && quietTarget(a.home) && act(w, a, moveAct, 16, a.home))
+      return true;
+    const base = Math.atan2(a.z - ref.z, a.x - ref.x);
+    for (let j = 0; j < 8; j++) {
+      const ang = base + (j % 2 ? 1 : -1) * Math.ceil(j / 2) * 0.52;
+      for (const r of [11, 15, 7]) {
+        const cand = p(ref.x + Math.cos(ang) * r, ref.z + Math.sin(ang) * r);
+        if (quietTarget(cand) && act(w, a, moveAct, 16, cand)) return true;
+      }
+    }
+    return false;
+  };
+  if (
+    a.path.length &&
+    a.act !== "Fleeing" &&
+    a.act !== "Hunting" &&
+    a.act !== "Fishing" &&
+    !quietTarget(a.path[a.path.length - 1])
+  ) {
+    a.path = [];
+    a.until = w.time;
+  }
+  const intruding =
+    a.act !== "Fleeing" &&
+    a.act !== "Hunting" &&
+    a.act !== "Fishing" &&
+    a.act !== "Sleeping" &&
+    a.act !== "Nursing" &&
+    a.act !== "Bathing" &&
+    ((nearSleeper && dist(a, nearSleeper) < 3.1) ||
+      (inHollowSanctuary(a) && a.food > 22 && a.water > 22));
+  if (intruding && !a.path.length) {
+    const ref =
+      nearSleeper && dist(a, nearSleeper) < 3.1 ? nearSleeper : HOLLOW_AT;
+    if (stepAway(ref)) return;
+  }
   if (a.aiUntil && w.time > a.aiUntil) {
     delete a.aiGoal;
     delete a.aiPlace;
@@ -892,11 +995,13 @@ function decide(w: World, a: Animal, near: Animal[], counts?: Map<Kind, number>)
     w.time >= a.until
   ) {
     if (a.aiGoal === "hide") {
-      if (act(w, a, "Sheltering", 90, dist(a, a.home) > 3 ? a.home : undefined))
-        return;
+      const dest =
+        dist(a, a.home) > 3 && quietTarget(a.home) ? a.home : undefined;
+      if ((dest || quietTarget(a)) && act(w, a, "Sheltering", 90, dest)) return;
     } else if (a.aiGoal === "rest") {
-      if (act(w, a, "Resting", 90, dist(a, a.home) > 3 ? a.home : undefined))
-        return;
+      const dest =
+        dist(a, a.home) > 3 && quietTarget(a.home) ? a.home : undefined;
+      if ((dest || quietTarget(a)) && act(w, a, "Resting", 90, dest)) return;
     } else if (a.aiGoal === "mate") {
       const mate = nearest(
         a,
@@ -907,16 +1012,18 @@ function decide(w: World, a: Animal, near: Animal[], counts?: Map<Kind, number>)
             b.kind === a.kind &&
             b.female !== a.female &&
             !young(b, w.time) &&
+            quietTarget(b) &&
             connected(a, b, s.mode),
         ),
         90,
       );
       if (mate && dist(a, mate) > 3 && act(w, a, "Following", 25, mate, mate))
         return;
-    } else if (a.aiGoal === "explore" && a.aiPlace && places[a.aiPlace]) {
+    } else if (a.aiGoal === "explore" && a.aiPlace && a.aiPlace !== "hollow" && places[a.aiPlace]) {
       const target = places[a.aiPlace].at;
       if (
         dist(a, target) > 4 &&
+        quietTarget(target) &&
         connected(a, target, s.mode) &&
         act(w, a, "Exploring", 30, target)
       )
@@ -1030,6 +1137,7 @@ function decide(w: World, a: Animal, near: Animal[], counts?: Map<Kind, number>)
         (f) =>
           f.ready <= w.time &&
           s.eats.includes(f.type) &&
+          quietTarget(f) &&
           connected(a, f, s.mode) &&
           (s.mode !== "water" || shore(f.x, f.z) < 0) &&
           (s.mode !== "land" || shore(f.x, f.z) > 0),
@@ -1065,21 +1173,28 @@ function decide(w: World, a: Animal, near: Animal[], counts?: Map<Kind, number>)
   if (
     (a.energy < 18 || (sleep && a.energy < 91)) &&
     a.food > 26 &&
-    a.water > 22 &&
-    act(w, a, "Sleeping", 1200, dist(a, a.home) > 2 ? a.home : undefined)
-  )
-    return;
+    a.water > 22
+  ) {
+    const restHome =
+      (dist(a, a.home) > 2 || !quietTarget(a)) && !inHollowSanctuary(a.home)
+        ? a.home
+        : undefined;
+    if ((restHome || quietTarget(a) || a.energy < 10) && act(w, a, "Sleeping", 1200, restHome))
+      return;
+  }
   if (a.kind === "Elephant" && !young(a, w.time)) {
     const calf = group.find((b) => young(b, w.time));
     if (calf && dist(calf, a) > 4) {
       const angle = (a.id * 2.4) % (2 * Math.PI);
+      const followDest = p(calf.x + 2 * Math.cos(angle), calf.z + 2 * Math.sin(angle));
       if (
+        quietTarget(followDest) &&
         act(
           w,
           a,
           "Following",
           16,
-          p(calf.x + 2 * Math.cos(angle), calf.z + 2 * Math.sin(angle)),
+          followDest,
           calf,
         )
       )
@@ -1088,15 +1203,17 @@ function decide(w: World, a: Animal, near: Animal[], counts?: Map<Kind, number>)
   }
   if (s.social && group.length) {
     const herd = group.sort((a, b) => a.id - b.id)[0];
+    const followDest = p(herd.x + 4 * u(9) - 2, herd.z + 4 * u(10) - 2);
     if (
       herd.id < a.id &&
       dist(a, herd) > 7 &&
+      quietTarget(followDest) &&
       act(
         w,
         a,
         "Following",
         12,
-        p(herd.x + 4 * u(9) - 2, herd.z + 4 * u(10) - 2),
+        followDest,
         herd,
       )
     )
@@ -1131,17 +1248,17 @@ function decide(w: World, a: Animal, near: Animal[], counts?: Map<Kind, number>)
   }
   if (arboreal(a.kind) && u(6) < 0.3) {
     const t = nearest(a, trees);
-    if (t && act(w, a, "Climbing", 30, p(t.x + 1, t.z))) return;
+    if (t && quietTarget(p(t.x + 1, t.z)) && act(w, a, "Climbing", 30, p(t.x + 1, t.z))) return;
   }
   if (
     a.kind === "Fox" &&
     ((h >= 5 && h < 7) || (h >= 17 && h < 19)) &&
     u(6) < 0.28
   ) {
-    const edge = nearest(p(a.home.x + 24, a.home.z), grass);
-    if (edge && act(w, a, "Exploring", 25, edge)) return;
+    const edge = nearest(p(a.home.x + 24, a.home.z), outsideHollowGrass);
+    if (edge && quietTarget(edge) && act(w, a, "Exploring", 25, edge)) return;
   }
-  if (u(1) < 0.38 && a.act !== "Watching") {
+  if (u(1) < 0.38 && a.act !== "Watching" && quietTarget(a)) {
     act(
       w,
       a,
@@ -1157,7 +1274,7 @@ function decide(w: World, a: Animal, near: Animal[], counts?: Map<Kind, number>)
       d = (5 + u(i + 20) * 11) * (0.75 + a.curiosity * 0.5);
     const center = a.food < 48 ? a : dist(a, a.home) > radius ? a.home : a;
     const dest = p(center.x + Math.sin(ang) * d, center.z + Math.cos(ang) * d);
-    if (a.avoid && dist(dest, a.avoid) < 8) continue;
+    if ((a.avoid && dist(dest, a.avoid) < 8) || !quietTarget(dest)) continue;
     if (
       act(
         w,
@@ -1292,6 +1409,16 @@ export type Visible = Snapshot["animals"][number];
 /** Fill the fox-layer fields on animals from a save written before the mind existed. */
 export function hydrate(w: World) {
   if (!w.food.some((f) => f.type === "bamboo")) seedBamboo(w);
+  for (let i = 0; i < w.food.length; i++) {
+    const f = w.food[i];
+    if (inHollowSanctuary(f, HOLLOW_SANCTUARY)) {
+      const replacement = pick(
+        outsideHollowGrass,
+        hash(w.seed, "reloc", i, Math.round(f.x), Math.round(f.z)),
+      );
+      w.food[i] = { ...spot(replacement), type: f.type, ready: f.ready };
+    }
+  }
   if (!Array.isArray(w.feed)) {
     w.feed = [];
     const byId = new Map(w.animals.map((a) => [a.id, a]));
@@ -1350,6 +1477,15 @@ export function hydrate(w: World) {
     if (typeof a.lastResult !== "string") a.lastResult = "";
     if (typeof a.foundDay !== "number") a.foundDay = -1;
     if (typeof a.speed !== "number") a.speed = 0;
+    if (
+      a.id !== w.fox &&
+      a.kind !== "Fox" &&
+      live(a) &&
+      a.home &&
+      inHollowSanctuary(a.home, 11)
+    ) {
+      a.home = spot(homeFor(a.kind, a.id, w));
+    }
   }
   return w;
 }

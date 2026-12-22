@@ -262,6 +262,8 @@ function startDo(
   settime(w, a, a.plan);
 }
 
+const BED_RADIUS = 0.75;
+
 /** Starts or asks for one of the actions. `say` works even mid-action; `wait` can be cut short. */
 export function applyAction(
   w: World,
@@ -327,7 +329,7 @@ export function applyAction(
     case "go_to": {
       const dest = req.place;
       if (!places[dest]) return refuse(w, a, "There is no such place.", a.name + " set off for nowhere and stopped.");
-      if (!atLm && dest === here)
+      if (!atLm && dest === here && dist(a, places[dest].at) <= BED_RADIUS)
         return refuse(
           w,
           a,
@@ -1267,6 +1269,14 @@ export function foxDecide(w: World, a: Animal, dt: number) {
       arrive(w, a, plan);
       return;
     } else {
+      if (
+        plan.action === "sleep" &&
+        win &&
+        (a.here !== "hollow" || !!a.landmark || dist(a, places.hollow.at) > 0.85) &&
+        startWalk(w, a, "go_to", "hollow", "", "Heading inside Sunleaf Hollow")
+      ) {
+        return;
+      }
       if (w.time < plan.until) {
         a.next = Math.max(w.time + 1, Math.min(plan.until, w.time + 10));
         return;
@@ -1278,7 +1288,11 @@ export function foxDecide(w: World, a: Animal, dt: number) {
   // four short sleeps at half past
   const win = sleepTime(clockOf(w));
   if (win) {
-    if (a.here === "hollow" && !a.landmark) {
+    const hollowBed = places.hollow.at;
+    if (a.here === "hollow" && !a.landmark && dist(a, hollowBed) <= BED_RADIUS) {
+      a.x = hollowBed.x;
+      a.z = hollowBed.z;
+      a.angle = 0.25;
       a.plan = {
         action: "sleep",
         phase: "do",
@@ -1293,8 +1307,18 @@ export function foxDecide(w: World, a: Animal, dt: number) {
       settime(w, a, a.plan);
       return;
     }
-    if (applyAction(w, a, { action: "go_to", place: "hollow" }).ok) {
-      a.doing = "Walking home to Sunleaf Hollow";
+    if (
+      startWalk(
+        w,
+        a,
+        "go_to",
+        "hollow",
+        "",
+        a.here === "hollow" && !a.landmark
+          ? "Heading inside Sunleaf Hollow"
+          : "Walking home to Sunleaf Hollow",
+      )
+    ) {
       return;
     }
   }

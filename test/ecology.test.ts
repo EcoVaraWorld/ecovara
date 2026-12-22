@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { create, die, forageStats, note, tick, population, snapshot, hydrate } from "../world/sim";
 import { composeThought, day, kinds } from "../world/species";
+import { dist } from "../world/land";
+import { places } from "../world/places";
 import { Store } from "../storage";
 import { configuredProviders, WildMind } from "../mind";
 
@@ -254,4 +256,75 @@ test("real ecology: scarce species protected at <=1 and solitary survivors recov
   }
   const afterPorcupines = w.animals.filter((a) => a.kind === "Porcupine" && a.dead === undefined).length;
   assert.ok(afterPorcupines >= 2, `solitary Porcupine should recover a mate cleanly, got ${afterPorcupines}`);
+});
+
+test("Sunleaf Hollow sanctuary: sleeping fox stays centered, immovable, and undisturbed by deer", () => {
+  // 1. Fresh world spawns zero food inside Sunleaf Hollow sanctuary and deer safely outside
+  const w = create("ecovara", 17 * 3600 + 35 * 60);
+  const hollowAt = places.hollow.at;
+  assert.equal(
+    w.food.some((f) => dist(f, hollowAt) < 7.5),
+    false,
+    "no food should spawn inside Sunleaf Hollow sanctuary",
+  );
+  assert.equal(
+    w.animals.some(
+      (a) => a.id !== w.fox && dist(a, hollowAt) < 7.5,
+    ),
+    false,
+    "no non-fox wildlife should spawn inside Sunleaf Hollow",
+  );
+
+  // 2. Displaced sleeping fox walks back into Sunleaf Hollow bed (0, 10) rather than sleeping outside
+  const fox = w.animals.find((a) => a.id === w.fox)!;
+  fox.x = -0.32;
+  fox.z = 11.96;
+  fox.here = "hollow";
+  fox.landmark = "";
+  fox.act = "Sleeping";
+  fox.plan = { action: "sleep", phase: "do", place: "hollow", until: w.time + 1500, window: 2 };
+  fox.next = w.time + 1;
+  for (let s = 0; s < 25; s++) tick(w);
+  assert.equal(fox.act, "Sleeping");
+  assert.ok(
+    dist(fox, hollowAt) <= 0.75,
+    `fox should settle inside Sunleaf Hollow bed, got dist=${dist(fox, hollowAt)}`,
+  );
+
+  // 3. Large awake deer/elephant walking onto sleeping fox cannot shove the sleeping fox out of bed
+  const deer = w.animals.find((a) => a.kind === "Deer")!;
+  Object.assign(deer, {
+    x: -0.25,
+    z: 10.1,
+    path: [],
+    speed: 1.5,
+    act: "Watching",
+    until: w.time + 60,
+    next: w.time + 1,
+  });
+  for (let s = 0; s < 15; s++) tick(w);
+  assert.ok(
+    dist(fox, hollowAt) <= 0.75,
+    `awake deer must not displace sleeping fox, got dist=${dist(fox, hollowAt)}`,
+  );
+  assert.ok(
+    dist(deer, hollowAt) > 2.5,
+    `deer should steer out of Sunleaf Hollow away from sleeping fox, got dist=${dist(deer, hollowAt)}`,
+  );
+
+  // 4. Hydrating a legacy state relocates intruding food & wildlife homes outside sanctuary
+  const legacy = create("ecovara", 9 * 3600);
+  legacy.food.push({ x: 0.2, z: 10.3, type: "grass", ready: 0 });
+  const d0 = legacy.animals.find((a) => a.kind === "Deer")!;
+  d0.home = { x: 1, z: 10 };
+  hydrate(legacy);
+  assert.equal(
+    legacy.food.some((f) => dist(f, hollowAt) < 7.5),
+    false,
+    "hydrate should relocate legacy food out of Sunleaf Hollow sanctuary",
+  );
+  assert.ok(
+    dist(d0.home, hollowAt) >= 11,
+    "hydrate should relocate legacy deer home outside Sunleaf Hollow sanctuary",
+  );
 });
