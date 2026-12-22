@@ -46,13 +46,13 @@ export const landmarks = [
   ["Silver Falls", -10, -12],
   ["Lotus Pool", 13, -1],
   ["Bamboo Bend", -36, 17],
-  ["Salt Lick Cafe", 46, 25],
+  ["Mineral Salt Lick", 46, 25],
   ["Hilltop Slope", -55, 50],
   ["High Rocks", -12, -37],
   ["Turtle Ridge", 29, -32],
   ["Eastern Trail", 84, 61],
   ["Moonwood", -77, -56],
-  ["The Post", 6, 15],
+  ["South Shore", 6, 15],
 ].map(([name, x, z]) => ({ ...p(+x, +z), name: String(name) }));
 // The letterbox stands at The Post; visitors' notes wait here for the fox.
 export const postPoint = landmarks[landmarks.length - 1];

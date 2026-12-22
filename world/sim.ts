@@ -74,6 +74,7 @@ export type Animal = Point & {
   lastBirth: number;
   thought?: string;
   thoughtAt?: number;
+  carrying?: string;
   alarm: number;
   sick: number;
   resource?: number;
@@ -113,8 +114,30 @@ type Food = Point & {
   type: FoodType;
   ready: number;
   expires?: number;
+  kind?: Kind;
+  name?: string;
+  angle?: number;
+  bites?: number;
+  maxBites?: number;
 };
-export type FeedEntry = Entry & { kind: Kind; name: string };
+export type Carcass = {
+  x: number;
+  z: number;
+  kind: Kind;
+  name: string;
+  angle: number;
+  ratio: number;
+};
+export type FeedEntry = Entry & { kind: Kind; name: string; x?: number; z?: number };
+export type HistoryPoint = {
+  at: number;
+  day: number;
+  living: number;
+  births: number;
+  hunted: number;
+  foragePct: number;
+  note?: string;
+};
 export type World = {
   version: 1;
   seed: string;
@@ -129,6 +152,7 @@ export type World = {
   level: number;
   events: Entry[];
   feed: FeedEntry[];
+  history?: HistoryPoint[];
   stats: { births: number; deaths: number; hunted: number };
   serial: number;
   aiFoxReadyUntil?: number;
@@ -155,6 +179,8 @@ export function feedNote(w: World, a: Animal, text: string) {
     kind: a.kind,
     name: a.name,
     text,
+    x: Math.round(a.x * 100) / 100,
+    z: Math.round(a.z * 100) / 100,
     at: w.time,
     type: "event",
     key: String(w.serial),
@@ -198,7 +224,14 @@ function spawn(
     born,
     parents: parents.map((x) => x.id),
     life: Math.floor(year * s.life * (0.83 + 0.34 * u("life"))),
-    food: 60 + u("f") * 38,
+    food:
+      founder &&
+      (s.diet === "hunter" ||
+        kind === "Fox" ||
+        kind === "Mongoose" ||
+        kind === "Civet")
+        ? 42 + u("f") * 48
+        : 60 + u("f") * 38,
     water: 55 + u("w") * 42,
     energy: 68 + u("e") * 28,
     safety: 96,
@@ -333,7 +366,26 @@ export function create(seed: string, origin: number) {
   }
   seedBamboo(w);
   climate(w);
+  recordHistory(w, "Jungle chronicle begins.");
   return w;
+}
+function recordHistory(w: World, noteText?: string) {
+  if (!Array.isArray(w.history)) w.history = [];
+  const last = w.history[w.history.length - 1];
+  if (!noteText && last && w.time - last.at < 1800) return;
+  const fg = forageStats(w);
+  const clock = w.origin + w.time;
+  const pt: HistoryPoint = {
+    at: w.time,
+    day: Math.floor(clock / day) - Math.floor(w.origin / day) + 1,
+    living: w.animals.filter(live).length,
+    births: w.stats?.births ?? 0,
+    hunted: w.stats?.hunted ?? 0,
+    foragePct: Math.round(fg.ratio * 100),
+    ...(noteText ? { note: noteText } : {}),
+  };
+  w.history.push(pt);
+  if (w.history.length > 96) w.history = w.history.slice(-96);
 }
 export function climate(w: World) {
   const t = w.time + w.origin,
@@ -384,14 +436,111 @@ export function die(w: World, a: Animal, reason: string) {
   } else {
     feedNote(w, a, "Died near " + place(a) + " · " + reason + ".");
   }
-  if (!reason.startsWith("Hunted"))
-    w.food.push({
-      ...spot(a),
-      type: "carrion",
-      ready: w.time,
-      expires: w.time + day,
-    });
+  const meatBites = Math.max(
+    2,
+    Math.min(7, Math.round(kinds[a.kind].size * 3.2)),
+  );
+  w.food.push({
+    ...spot(a),
+    type: "carrion",
+    ready: w.time,
+    expires: w.time + day,
+    kind: a.kind,
+    name: a.name,
+    angle: a.angle,
+    bites: meatBites,
+    maxBites: meatBites,
+  });
   if (w.fox === a.id) successor(w);
+}
+
+const wildPlaceName = (id: PlaceId) =>
+  id === "shed"
+    ? "Silver Falls Glade"
+    : id === "cafe"
+      ? "Mineral Salt Lick"
+      : id === "post"
+        ? "South Shore"
+        : id === "jetty"
+          ? "Lotus Bank"
+          : places[id].name;
+
+export function finishMeal(w: World, a: Animal) {
+  if (a.resource === undefined) return false;
+  const f = w.food[a.resource];
+  delete a.resource;
+  if (
+    !f ||
+    dist(f, a) >= 2.2 ||
+    f.ready > w.time ||
+    !kinds[a.kind].eats.includes(f.type)
+  )
+    return false;
+  if (f.type === "carrion") {
+    const take = Math.min(f.bites ?? 2, kinds[a.kind].size < 1.2 ? 1 : 2);
+    a.food = clamp(a.food + 35 * take, 0, 100);
+    a.learned = spot(a);
+    delete a.carrying;
+    const left = (f.bites ?? 2) - take;
+    f.bites = Math.max(0, left);
+    if (f.bites <= 0) {
+      f.expires = w.time;
+      f.ready = w.time + day;
+      pruneExpiredFood(w);
+    }
+    const label = f.kind ? f.kind.toLowerCase() : "carrion";
+    note(w, a, "Ate " + label + " near " + place(a) + ".");
+    return true;
+  }
+  a.food = clamp(a.food + 49, 0, 100);
+  a.learned = spot(a);
+  const baseHours =
+    w.season === 1 ? 11 : w.season === 2 ? 3.5 : w.season === 0 ? 5 : 6.5;
+  const weatherScale =
+    w.weather === 4
+      ? 0.65
+      : w.weather === 3
+        ? 0.8
+        : w.weather === 5
+          ? 1.35
+          : 1;
+  const jitter = 0.85 + 0.3 * hash(w.seed, f.x, f.z, w.time);
+  f.ready =
+    w.time +
+    Math.round(baseHours * weatherScale * jitter * 3600);
+  note(w, a, "Ate " + f.type + " near " + place(a) + ".");
+  return true;
+}
+
+export function claimKill(w: World, hunter: Animal, prey: Animal) {
+  const preyKind = prey.kind;
+  const preyName = prey.name;
+  const killAt = spot(prey);
+  die(w, prey, "Hunted by " + hunter.name);
+  const carcassIdx = w.food.length - 1;
+  const d = dist(hunter, killAt);
+  if (d > 0.05) hunter.angle = Math.atan2(killAt.x - hunter.x, killAt.z - hunter.z);
+  const approach = d > 0.9 ? route(hunter, killAt, kinds[hunter.kind].mode) : [];
+  hunter.act = "Eating";
+  hunter.path = approach;
+  delete hunter.target;
+  hunter.resource = carcassIdx;
+  if (kinds[preyKind].size <= 0.85 || kinds[hunter.kind].diet === "fisher") {
+    hunter.carrying = preyKind;
+  } else delete hunter.carrying;
+  hunter.speed = approach.length ? 1.4 : 0;
+  hunter.until = w.time + 22;
+  hunter.next = w.time + 1;
+  hunter.doing = "Eating hunted " + preyKind.toLowerCase();
+  hunter.thought = `Fresh ${preyKind.toLowerCase()} — feeding near ${place(hunter)}.`;
+  hunter.thoughtAt = w.time;
+  note(w, hunter, hunter.thought, "thought");
+  feedNote(
+    w,
+    hunter,
+    `Hunted ${preyName} (${preyKind}) near ${place(hunter)}.`,
+  );
+  return carcassIdx;
 }
 export const young = (a: Animal, time: number) =>
   time - a.born < Math.min(year * 4, a.life * 0.12);
@@ -519,6 +668,7 @@ export function ecoPulse(w: World) {
     );
     if (spawned) totalLive++;
   }
+  if (w.time % 1800 === 0) recordHistory(w);
 }
 export function population(w: World) {
   for (const a of w.animals)
@@ -554,6 +704,7 @@ export function population(w: World) {
     }
   }
   successor(w);
+  recordHistory(w, `Day ${Math.floor((w.origin + w.time) / day) - Math.floor(w.origin / day) + 1} summary.`);
 }
 const live = (a: Animal) => a.dead === undefined;
 function dream(w: World, a: Animal) {
@@ -571,44 +722,20 @@ function dream(w: World, a: Animal) {
   }
 }
 function finish(w: World, a: Animal) {
-  if (a.act === "Caching") a.cache = spot(a);
+  if (a.act === "Caching") {
+    a.cache = spot(a);
+    delete a.carrying;
+  }
   if (a.act === "Retrieving" && a.cache) {
     a.food = clamp(a.food + 12, 0, 100);
     delete a.cache;
+    delete a.carrying;
   }
   if (a.act === "Drinking" && shore(a.x, a.z) < 1.4) a.water = 100;
   if (a.act === "Nursing") a.food = 98;
   if (a.act === "Sleeping") dream(w, a);
-  if (a.resource !== undefined) {
-    const f = w.food[a.resource];
-    delete a.resource;
-    if (
-      f &&
-      dist(f, a) < 2 &&
-      f.ready <= w.time &&
-      kinds[a.kind].eats.includes(f.type)
-    ) {
-      a.food = clamp(a.food + 49, 0, 100);
-      a.learned = spot(a);
-      const baseHours =
-        w.season === 1 ? 11 : w.season === 2 ? 3.5 : w.season === 0 ? 5 : 6.5;
-      const weatherScale =
-        w.weather === 4
-          ? 0.65
-          : w.weather === 3
-            ? 0.8
-            : w.weather === 5
-              ? 1.35
-              : 1;
-      const jitter = 0.85 + 0.3 * hash(w.seed, f.x, f.z, w.time);
-      f.ready =
-        w.time +
-        (f.type === "carrion"
-          ? day
-          : Math.round(baseHours * weatherScale * jitter * 3600));
-      note(w, a, "Ate " + f.type + " near " + place(a) + ".");
-    }
-  }
+  finishMeal(w, a);
+  delete a.carrying;
 }
 function act(
   w: World,
@@ -628,6 +755,8 @@ function act(
   a.path = path;
   a.until = w.time + duration;
   delete a.resource;
+  if (action === "Caching" || action === "Retrieving") a.carrying = "fruit";
+  else if (action !== "Eating") delete a.carrying;
   const fast = action === "Fleeing" || action === "Hunting";
   a.speed =
     (fast ? 3.8 : 1.05) *
@@ -664,7 +793,7 @@ function act(
       ) ||
       hash(w.seed, a.id, a.turn) < 0.16
     ) {
-      const where = a.landmark || places[nearestPlaceId(a)].name;
+      const where = a.landmark || wildPlaceName(nearestPlaceId(a));
       const line = composeThought({
         action,
         kind: a.kind,
@@ -914,7 +1043,7 @@ function decide(w: World, a: Animal, near: Animal[], counts?: Map<Kind, number>)
     }
   }
   if (foxMind) {
-    foxDecide(w, a, dt);
+    foxDecide(w, a, dt, near);
     return;
   }
   const nearSleeper = near.find(
@@ -1034,15 +1163,22 @@ function decide(w: World, a: Animal, near: Animal[], counts?: Map<Kind, number>)
     const prey = near.find((b) => b.id === a.target && live(b));
     if (prey && dist(a, prey) < 1.8) {
       if (hash(w.seed, a.id, a.turn, prey.id) < 0.42 + a.bold * 0.23) {
-        die(w, prey, "Hunted by " + a.name);
-        a.food = 100;
-        feedNote(w, a, `Hunted ${prey.name} (${prey.kind}) near ${place(a)}.`);
+        claimKill(w, a, prey);
+        return;
       } else {
         prey.health = Math.max(1, prey.health - 12);
         note(w, a, "The prey escaped.");
       }
       act(w, a, "Resting", 95);
       return;
+    }
+    if (
+      prey &&
+      (!a.path.length ||
+        (w.time % 3 === 0 && dist(a.path[a.path.length - 1], prey) > 2.2))
+    ) {
+      const chase = route(a, spot(prey), s.mode);
+      if (chase.length) a.path = chase;
     }
     if (!prey) a.path = [];
   }
@@ -1145,7 +1281,17 @@ function decide(w: World, a: Animal, near: Animal[], counts?: Map<Kind, number>)
     );
     if (
       food &&
-      act(w, a, s.diet === "grazer" ? "Grazing" : "Foraging", 30, food)
+      act(
+        w,
+        a,
+        food.type === "carrion"
+          ? "Eating"
+          : s.diet === "grazer"
+            ? "Grazing"
+            : "Foraging",
+        food.type === "carrion" ? 20 : 30,
+        food,
+      )
     ) {
       a.resource = w.food.indexOf(food);
       return;
@@ -1224,6 +1370,26 @@ function decide(w: World, a: Animal, near: Animal[], counts?: Map<Kind, number>)
       act(w, a, "Grooming", 60, undefined, herd)
     )
       return;
+  }
+  if ((a.kind === "Eagle" || a.kind === "Owl") && !a.path.length && a.energy > 25 && u(4) < 0.45) {
+    const car = nearest(
+      a,
+      w.food.filter(
+        (f) =>
+          f.type === "carrion" &&
+          f.ready <= w.time &&
+          (!f.expires || f.expires > w.time),
+      ),
+      85,
+    );
+    if (car) {
+      const orbitAng = ((w.time * 0.25 + a.id) % (Math.PI * 2));
+      const orbitPt = p(
+        car.x + Math.cos(orbitAng) * 4.5,
+        car.z + Math.sin(orbitAng) * 4.5,
+      );
+      if (act(w, a, "Flying", 16, orbitPt)) return;
+    }
   }
   if (s.mode === "air" && h > 5 && h < 7 && u(7) < 0.4) {
     act(w, a, "Singing", 50);
@@ -1401,6 +1567,52 @@ export function snapshot(w: World) {
     fruit: w.food
       .filter((f) => f.type === "fruit" && f.ready <= w.time)
       .map(spot),
+    carcasses: w.food
+      .filter(
+        (f) =>
+          f.type === "carrion" &&
+          f.ready <= w.time &&
+          (!f.expires || f.expires > w.time),
+      )
+      .map((f): Carcass => ({
+        x: Math.round(f.x * 100) / 100,
+        z: Math.round(f.z * 100) / 100,
+        kind: f.kind ?? "Hare",
+        name: f.name ?? "Prey",
+        angle: f.angle ?? 0,
+        ratio: clamp((f.bites ?? 1) / (f.maxBites ?? 2), 0.25, 1),
+      })),
+    caches: w.animals
+      .filter((a) => live(a) && a.cache)
+      .map((a) => spot(a.cache!)),
+    depleted: w.food
+      .filter(
+        (f) =>
+          (f.type === "bamboo" || f.type === "grass") &&
+          f.ready > w.time,
+      )
+      .slice(0, 120)
+      .map((f) => ({ x: Math.round(f.x * 10) / 10, z: Math.round(f.z * 10) / 10 })),
+    bamboo: w.food
+      .filter((f) => f.type === "bamboo")
+      .map((f) => ({
+        x: Math.round(f.x * 10) / 10,
+        z: Math.round(f.z * 10) / 10,
+        tall: f.ready <= w.time,
+      })),
+    history: (w.history ?? []).slice(-72),
+    voices: w.animals
+      .filter((a) => live(a) && a.thought && a.thoughtAt != null)
+      .sort((u, v) => (v.thoughtAt ?? 0) - (u.thoughtAt ?? 0))
+      .slice(0, 14)
+      .map((a) => ({
+        id: a.id,
+        name: a.name,
+        kind: a.kind,
+        act: a.act,
+        thought: a.thought!,
+        at: a.thoughtAt!,
+      })),
   };
 }
 export type Snapshot = ReturnType<typeof snapshot>;
@@ -1409,6 +1621,10 @@ export type Visible = Snapshot["animals"][number];
 /** Fill the fox-layer fields on animals from a save written before the mind existed. */
 export function hydrate(w: World) {
   if (!w.food.some((f) => f.type === "bamboo")) seedBamboo(w);
+  if (!Array.isArray(w.history) || !w.history.length) {
+    w.history = [];
+    recordHistory(w, "Jungle resumed.");
+  }
   for (let i = 0; i < w.food.length; i++) {
     const f = w.food[i];
     if (inHollowSanctuary(f, HOLLOW_SANCTUARY)) {

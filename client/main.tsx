@@ -49,7 +49,7 @@ import "@fontsource/dm-sans/latin-400.css";
 import "@fontsource/dm-sans/latin-600.css";
 import "@fontsource/fraunces/latin-500.css";
 import "./style.css";
-import { mount, type Viewer } from "./view";
+import { mount, type Viewer, type WorldOverlay } from "./view";
 import { landmarks, place, ground, shore, clamp } from "../world/land";
 import {
   day,
@@ -64,6 +64,8 @@ import { places } from "../world/places";
 import { ambience } from "./sound";
 type AiStatus = {
   active: boolean;
+  phase?: string;
+  nextInSec?: number;
   intervalMs: number;
   foxTurns: number;
   wildlifeTurns: number;
@@ -107,11 +109,6 @@ const roadmap: { title: string; note: string; done: boolean }[] = [
     title: "Docs & almanac",
     note: "The guide, the API and the almanac pages, all read from the world.",
     done: true,
-  },
-  {
-    title: "Gifts at the Post Office",
-    note: "Notes and pictures only, never food. The letterbox is built; it opens once the person check and the judge are set.",
-    done: false,
   },
   {
     title: "X account",
@@ -378,8 +375,10 @@ function MapView({
       <p>
         Gold is {a.name} · coral marks predators · white marks wildlife. Click map or landmark to fly there.
       </p>
-      {landmarks.map((l) => (
-        <button className="row" key={l.name} onClick={() => go(l)}>
+      {landmarks
+        .filter((l) => l.name !== "The Post")
+        .map((l) => (
+          <button className="row" key={l.name} onClick={() => go(l)}>
           <MapPin size={17} />
           {l.name}
           <ChevronRight />
@@ -733,7 +732,11 @@ function Details({
                   <strong>AI minds</strong>
                   <small>
                     {data.ai?.active
-                      ? `Live · every ${Math.round(data.ai.intervalMs / 1000)}s`
+                      ? data.ai.phase === "thinking"
+                        ? "Thinking…"
+                        : data.ai.nextInSec
+                          ? `Observing · next in ${data.ai.nextInSec}s`
+                          : `Live · every ${Math.round(data.ai.intervalMs / 1000)}s`
                       : "Autonomous rules"}
                   </small>
                 </div>
@@ -769,17 +772,96 @@ function Details({
                   </div>
                 )}
               </div>
+              {!!data.history?.length && (() => {
+                const pts = data.history;
+                const vals = pts.map((p) => p.living);
+                const minV = Math.min(...vals);
+                const maxV = Math.max(...vals);
+                const span = Math.max(4, maxV - minV);
+                const w = 290;
+                const h = 44;
+                const coords = pts
+                  .map((p, idx) => {
+                    const x = pts.length === 1 ? w : (idx / (pts.length - 1)) * w;
+                    const y = h - 4 - ((p.living - minV) / span) * (h - 8);
+                    return `${x.toFixed(1)},${y.toFixed(1)}`;
+                  })
+                  .join(" ");
+                return (
+                  <div className="pulse-chronicle">
+                    <div className="pulse-ai-head">
+                      <strong>Chronicle</strong>
+                      <small>
+                        Day {pts[0].day} → Day {data.day} · {minV}–{maxV} alive
+                      </small>
+                    </div>
+                    <svg
+                      className="chronicle-chart"
+                      viewBox={`0 0 ${w} ${h}`}
+                      aria-label="Population history curve"
+                    >
+                      <polyline
+                        fill="none"
+                        stroke="#8fd6a8"
+                        strokeWidth="2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        points={coords}
+                      />
+                    </svg>
+                    <div className="chronicle-notes">
+                      {pts
+                        .filter((p) => p.note)
+                        .slice(-3)
+                        .reverse()
+                        .map((p, i) => (
+                          <small key={i}>
+                            Day {p.day} · {p.living} alive · {p.hunted} hunted · {p.note}
+                          </small>
+                        ))}
+                    </div>
+                  </div>
+                );
+              })()}
+              {!!data.voices?.length && (
+                <>
+                  <h4>Live voices</h4>
+                  <div className="pulse-feed">
+                    {data.voices.slice(0, 6).map((v) => (
+                      <button
+                        key={v.id}
+                        type="button"
+                        className="row pulse-item"
+                        onClick={() => select(v.id)}
+                      >
+                        <div>
+                          <div className="pulse-meta">
+                            <b>{v.name}</b> · {v.kind} · {v.act}
+                          </div>
+                          <div>“{v.thought}”</div>
+                        </div>
+                        <ChevronRight />
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
               <h4>Live ecosystem feed</h4>
               {feed.length ? (
                 <div className="pulse-feed">
                   {feed.map((item) => {
                     const alive = livingIds.has(item.id);
+                    const hasSpot = item.x != null && item.z != null;
                     return (
                       <button
                         key={item.key}
                         className="row pulse-item"
-                        disabled={!alive}
-                        onClick={() => alive && select(item.id)}
+                        disabled={!alive && !hasSpot}
+                        onClick={() =>
+                          alive
+                            ? select(item.id)
+                            : hasSpot && go({ x: item.x!, z: item.z! })
+                        }
                       >
                         <div>
                           <div className="pulse-meta">
@@ -791,7 +873,7 @@ function Details({
                         {alive ? (
                           <ChevronRight />
                         ) : (
-                          <small>passed</small>
+                          <small>{hasSpot ? "watch site" : "passed"}</small>
                         )}
                       </button>
                     );
@@ -965,39 +1047,26 @@ function App() {
     [offline, disconnect] = useState(false),
     [error, setError] = useState(false),
     [copied, setCopied] = useState(false),
-    [toast, setToast] = useState<{
-      id: number;
-      key: string;
-      text: string;
-      name: string;
-      kind: string;
-    } | null>(null);
-  const seenFeedKey = useRef("");
-  const mountedFeed = useRef(false);
-  useEffect(() => {
-    const top = data?.feed?.[0];
-    if (!top) return;
-    if (!mountedFeed.current) {
-      mountedFeed.current = true;
-      seenFeedKey.current = top.key;
-      return;
-    }
-    if (seenFeedKey.current !== top.key) {
-      seenFeedKey.current = top.key;
-      setToast({
-        id: top.id,
-        key: top.key,
-        name: top.name,
-        kind: top.kind,
-        text: top.text,
-      });
-    }
-  }, [data?.feed?.[0]?.key]);
-  useEffect(() => {
-    if (!toast) return;
-    const t = window.setTimeout(() => setToast(null), 9000);
-    return () => window.clearTimeout(t);
-  }, [toast]);
+    [showLabels, setShowLabels] = useState(true),
+    [overlay, setOverlay] = useState<WorldOverlay>({
+      bubbles: [],
+      places: [],
+      zoom: 3.66,
+    }),
+    [dismissedKey, setDismissedKey] = useState("");
+  const topFeed = data?.feed?.[0];
+  const toast =
+    topFeed && topFeed.key !== dismissedKey
+      ? {
+          id: topFeed.id,
+          key: topFeed.key,
+          name: topFeed.name,
+          kind: topFeed.kind,
+          text: topFeed.text,
+          x: topFeed.x,
+          z: topFeed.z,
+        }
+      : null;
   const id = useRef(0),
     lastFox = useRef(0),
     copyTimer = useRef(0);
@@ -1037,7 +1106,12 @@ function App() {
   }
   useEffect(() => {
     try {
-      viewer.current = mount(canvas.current!, select, () => setFree(true));
+      viewer.current = mount(
+        canvas.current!,
+        select,
+        () => setFree(true),
+        setOverlay,
+      );
     } catch (e) {
       console.error(e);
       setError(true);
@@ -1090,6 +1164,40 @@ function App() {
       />
       {a && data ? (
         <>
+          {showLabels && !panel && (
+            <div className="world-overlay">
+              {overlay.places.map((pl) => (
+                <button
+                  key={pl.id}
+                  type="button"
+                  className="world-place"
+                  style={{ left: pl.x, top: pl.y }}
+                  onClick={() => {
+                    viewer.current?.go(places[pl.id].at);
+                    setFree(true);
+                  }}
+                >
+                  {pl.name}
+                </button>
+              ))}
+              {overlay.bubbles.map((b) => (
+                <button
+                  key={b.id}
+                  type="button"
+                  className={
+                    "world-bubble glass" + (b.drama ? " is-" + b.drama : "")
+                  }
+                  style={{ left: b.x, top: b.y }}
+                  onClick={() => select(b.id)}
+                >
+                  <small>
+                    {b.name} · {b.kind}
+                  </small>
+                  <span>{b.text}</span>
+                </button>
+              ))}
+            </div>
+          )}
           <div className="wash" />
           <div className="brand">
             <svg width="38" height="40" viewBox="0 0 40 42" fill="currentColor">
@@ -1152,6 +1260,12 @@ function App() {
                 }
                 setAudio(!audio);
               }}
+            />
+            <Button
+              name="World labels"
+              icon={MapPin}
+              active={showLabels}
+              click={() => setShowLabels((v) => !v)}
             />
             <Button name="About" icon={Info} click={() => show("About")} />
             <Button
@@ -1218,17 +1332,22 @@ function App() {
                 onClick={() => {
                   const alive = data.animals.some((x) => x.id === toast.id);
                   if (alive) select(toast.id);
-                  else show("World pulse");
-                  setToast(null);
+                  else if (toast.x != null && toast.z != null) {
+                    viewer.current?.go({ x: toast.x, z: toast.z });
+                    setFree(true);
+                  } else show("World pulse");
                 }}
               >
-                <b>{toast.name}</b> ({toast.kind}) · {toast.text}
+                <span className="live-dot" />
+                <span>
+                  <b>{toast.name}</b> ({toast.kind}) · {toast.text}
+                </span>
               </button>
               <button
                 type="button"
                 aria-label="Dismiss event"
                 className="live-toast-x"
-                onClick={() => setToast(null)}
+                onClick={() => setDismissedKey(toast.key)}
               >
                 <X size={14} />
               </button>

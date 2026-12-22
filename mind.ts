@@ -414,8 +414,12 @@ export class WildMind {
 
   /** Safe public status without exposing backend AI provider names or model strings. */
   publicStatus(now = Date.now()) {
+    const enabled = this.providers(now).length > 0;
+    const nextMs = Math.min(this.nextFoxAt, this.nextWildAt);
     return {
-      active: this.providers(now).length > 0,
+      active: enabled,
+      phase: this.busy ? "thinking" : "observing",
+      nextInSec: enabled ? Math.max(0, Math.ceil((nextMs - now) / 1000)) : 0,
       intervalMs: this.intervalMs(),
       foxTurns: this.foxTurns,
       wildlifeTurns: this.wildlifeTurns,

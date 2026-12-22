@@ -9,8 +9,8 @@ import {
 import type { PlaceId, LandmarkKey } from "./places";
 import { part, tide, sleepTime } from "./cycle";
 import { moodValue, type Need, needValue } from "./feelings";
-import { composeThought, day, kinds, weatherNames, type Action } from "./species";
-import type { Animal, World } from "./sim";
+import { canHunt, composeThought, day, kinds, weatherNames, type Action } from "./species";
+import { claimKill, finishMeal, type Animal, type World } from "./sim";
 
 // The fox's action layer: the thirteen things a mind may ask for (plus post, reply and
 // write when the world offers them). Every request either starts something or is refused
@@ -183,10 +183,20 @@ function settime(w: World, a: Animal, plan: Plan) {
 
 function foxThought(w: World, a: Animal, placeLabel: string, actName: Action) {
   if (a.thoughtAt && w.time - a.thoughtAt < 25) return;
+  const naturalLabel =
+    placeLabel === "Salt Lick Cafe"
+      ? "Mineral Salt Lick"
+      : placeLabel === "Falls Shed"
+        ? "Silver Falls Glade"
+        : placeLabel === "The Post Office"
+          ? "South Shore"
+          : placeLabel === "Lotus Jetty"
+            ? "Lotus Bank"
+            : placeLabel;
   const lineText = composeThought({
     action: actName,
     kind: a.kind,
-    place: placeLabel,
+    place: naturalLabel,
     weather: weatherNames[w.weather] ?? "Clear",
     part: part(clockOf(w)),
     food: a.food,
@@ -988,8 +998,8 @@ function goUse(w: World, a: Animal, target: PlaceId): boolean {
   return canGo(w, a, target) && applyAction(w, a, { action: "go_to", place: target }).ok;
 }
 
-/** The scripted stand-in: tends the lowest need, wanders, shelters from rain, says nothing. */
-function standIn(w: World, a: Animal) {
+/** The scripted stand-in: tends the lowest need, hunts/scavenges when hungry, shelters from rain. */
+function standIn(w: World, a: Animal, near: Animal[] = []) {
   // emergency rest when a sleep has been missed (once every four hours at most)
   if (a.energy < 9 && !cooled(a, "nap", w)) {
     startNap(w, a);
@@ -1055,6 +1065,71 @@ function standIn(w: World, a: Animal) {
   }
   if (a.water < 36) {
     if (goUse(w, a, "soak")) return;
+  }
+  if (!rain && a.food < 72 && !a.plan && a.act !== "Hunting" && a.act !== "Eating") {
+    let bestCarIdx = -1;
+    let bestCarDist = 22;
+    for (let i = 0; i < w.food.length; i++) {
+      const f = w.food[i];
+      if (
+        f.type !== "carrion" ||
+        f.ready > w.time ||
+        (f.expires !== undefined && f.expires <= w.time)
+      )
+        continue;
+      const d = dist(a, f);
+      if (d < bestCarDist) {
+        bestCarDist = d;
+        bestCarIdx = i;
+      }
+    }
+    if (bestCarIdx >= 0) {
+      const car = w.food[bestCarIdx];
+      const path =
+        dist(a, car) > 0.9 ? route({ x: a.x, z: a.z }, { x: car.x, z: car.z }, "land") : [];
+      if (dist(a, car) <= 0.9 || path.length) {
+        a.act = "Eating";
+        a.path = path;
+        a.resource = bestCarIdx;
+        delete a.target;
+        a.speed = path.length ? 1.85 : 0;
+        a.until = w.time + 20;
+        a.next = w.time + 1;
+        a.doing = "Eating " + (car.kind ? car.kind.toLowerCase() : "carrion");
+        a.thought = `Found fresh ${car.kind ? car.kind.toLowerCase() : "meat"} near ${label(a)}.`;
+        a.thoughtAt = w.time;
+        line(w, a, a.thought, "thought");
+        return;
+      }
+    }
+    if (a.food < 64 && near.length) {
+      let bestPrey: Animal | undefined;
+      let bestDist = 16;
+      for (const b of near) {
+        if (b.id === a.id || b.dead !== undefined || !canHunt("Fox", b.kind)) continue;
+        const d = dist(a, b);
+        if (d < bestDist) {
+          bestDist = d;
+          bestPrey = b;
+        }
+      }
+      if (bestPrey) {
+        const chase = route({ x: a.x, z: a.z }, { x: bestPrey.x, z: bestPrey.z }, "land");
+        if (chase.length || dist(a, bestPrey) < 1.8) {
+          a.act = "Hunting";
+          a.target = bestPrey.id;
+          a.path = chase;
+          a.speed = 3.8;
+          a.until = w.time + 22;
+          a.next = w.time + 1;
+          a.doing = "Hunting " + bestPrey.kind.toLowerCase();
+          a.thought = `Stalking a ${bestPrey.kind.toLowerCase()} near ${label(a)}.`;
+          a.thoughtAt = w.time;
+          line(w, a, a.thought, "thought");
+          return;
+        }
+      }
+    }
   }
   const order: [Need, number][] = [
     ["Belly", a.food],
@@ -1213,9 +1288,73 @@ function standIn(w: World, a: Animal) {
 }
 
 /** Called by the sim for the fox when idle or moving on its own plan. */
-export function foxDecide(w: World, a: Animal, dt: number) {
-  // carry on a flee or hunt that the generic danger code started
-  if (a.act === "Fleeing" || a.act === "Hunting" || a.act === "Fishing") {
+export function foxDecide(w: World, a: Animal, dt: number, near: Animal[] = []) {
+  if (a.act === "Eating") {
+    if (a.path.length) {
+      follow(a, dt);
+      a.next = w.time + 1;
+      return;
+    }
+    if (w.time < a.until) {
+      a.next = Math.max(w.time + 1, Math.min(a.until, w.time + 8));
+      return;
+    }
+    if (finishMeal(w, a)) {
+      gain(a, "Belly", 12);
+    }
+    a.act = "Resting";
+    a.doing = "";
+    a.speed = 0;
+    a.until = w.time;
+    a.next = w.time + 1;
+    return;
+  }
+  if (a.act === "Hunting") {
+    const prey =
+      near.find((b) => b.id === a.target && b.dead === undefined) ??
+      w.animals.find((b) => b.id === a.target && b.dead === undefined);
+    if (prey && dist(a, prey) < 1.8) {
+      a.turn++;
+      if (hash(w.seed, a.id, a.turn, prey.id) < 0.56 + a.bold * 0.24) {
+        claimKill(w, a, prey);
+        return;
+      }
+      prey.health = Math.max(1, prey.health - 10);
+      noteTextOnEscape(w, a, prey);
+      a.act = "Resting";
+      a.doing = "";
+      delete a.target;
+      a.path = [];
+      a.speed = 0;
+      a.until = w.time + 6;
+      a.next = w.time + 2;
+      return;
+    }
+    if (prey && w.time < a.until) {
+      if (
+        !a.path.length ||
+        (w.time % 3 === 0 && dist(a.path[a.path.length - 1], prey) > 2.2)
+      ) {
+        const chase = route({ x: a.x, z: a.z }, { x: prey.x, z: prey.z }, "land");
+        if (chase.length) a.path = chase;
+      }
+      if (a.path.length) {
+        follow(a, dt);
+        a.next = w.time + 1;
+        return;
+      }
+    }
+    a.act = "Resting";
+    a.doing = "";
+    delete a.target;
+    a.path = [];
+    a.speed = 0;
+    a.until = w.time;
+    a.next = w.time + 1;
+    return;
+  }
+  // carry on a flee or fishing run that the generic danger code started
+  if (a.act === "Fleeing" || a.act === "Fishing") {
     if (a.path.length) {
       follow(a, dt);
       a.next = w.time + 1;
@@ -1322,7 +1461,13 @@ export function foxDecide(w: World, a: Animal, dt: number) {
       return;
     }
   }
-  standIn(w, a);
+  standIn(w, a, near);
+}
+
+function noteTextOnEscape(w: World, hunter: Animal, prey: Animal) {
+  hunter.thought = prey.name + " slipped away.";
+  hunter.thoughtAt = w.time;
+  line(w, hunter, hunter.name + " missed catching " + prey.name + ".", "event");
 }
 
 /** Whether an action is offered right now (used by status and tests). */

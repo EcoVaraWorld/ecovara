@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { create, die, forageStats, note, tick, population, snapshot, hydrate } from "../world/sim";
+import { create, die, ecoPulse, forageStats, note, tick, population, snapshot, hydrate, claimKill } from "../world/sim";
 import { composeThought, day, kinds } from "../world/species";
-import { dist } from "../world/land";
+import { dist, landmarks } from "../world/land";
 import { places } from "../world/places";
 import { Store } from "../storage";
 import { configuredProviders, WildMind } from "../mind";
@@ -326,5 +326,86 @@ test("Sunleaf Hollow sanctuary: sleeping fox stays centered, immovable, and undi
   assert.ok(
     dist(d0.home, hollowAt) >= 11,
     "hydrate should relocate legacy deer home outside Sunleaf Hollow sanctuary",
+  );
+});
+
+test("live hunt leaves carcass in world, transitions hunter to crouch Eating, and lets Ember hunt", () => {
+  const w = create("ecovara", 10 * 3600);
+  const tiger = w.animals.find((a) => a.kind === "Tiger")!;
+  const deer = w.animals.find((a) => a.kind === "Deer")!;
+  tiger.food = 30;
+  tiger.x = 18;
+  tiger.z = 14;
+  deer.x = 18.4;
+  deer.z = 14.3;
+  claimKill(w, tiger, deer);
+
+  assert.notEqual(deer.dead, undefined, "hunted prey should die");
+  assert.equal(tiger.act, "Eating", "hunter should crouch and eat instead of teleporting full");
+  assert.ok(tiger.food < 100, "fullness rises after chewing rather than instantaneously");
+  const snap1 = snapshot(w);
+  assert.ok(snap1.carcasses.some((c) => c.kind === "Deer" && c.ratio > 0), "carcass visible in snapshot");
+  assert.ok(snap1.feed[0].x !== undefined && snap1.feed[0].z !== undefined, "feed carries event coordinates");
+
+  for (let i = 0; i < 30; i++) tick(w);
+  assert.ok(tiger.food > 80, `hunter gained food after Eating finished, got ${tiger.food}`);
+
+  // Ember (Fox) actively hunts nearby Hare when hungry and eats it cleanly
+  const fox = w.animals.find((a) => a.id === w.fox)!;
+  const hare = w.animals.find((a) => a.kind === "Hare" && a.dead === undefined)!;
+  fox.plan = null;
+  fox.act = "Resting";
+  fox.food = 48;
+  fox.x = 20;
+  fox.z = 14;
+  fox.next = w.time + 1;
+  hare.x = 21.2;
+  hare.z = 14;
+  hare.next = w.time + 9999;
+
+  let sawFoxHuntOrEat = false;
+  for (let i = 0; i < 40; i++) {
+    tick(w);
+    if (["Hunting", "Eating"].includes(fox.act)) sawFoxHuntOrEat = true;
+  }
+  assert.equal(sawFoxHuntOrEat, true, "Ember should actively stalk/hunt or eat nearby prey when hungry");
+});
+
+test("carrying prey, bamboo depletion, chronicle history, circling eagle, and pure wild names", () => {
+  const w = create("ecovara", 9 * 3600);
+  const fox = w.animals.find((a) => a.id === w.fox)!;
+  const hare = w.animals.find((a) => a.kind === "Hare" && a.dead === undefined)!;
+  fox.x = 22;
+  fox.z = 12;
+  hare.x = 23.4;
+  hare.z = 12.2;
+  claimKill(w, fox, hare);
+  assert.equal(fox.carrying, "Hare", "fox carries small caught prey when stepping to eat");
+
+  // Depleting bamboo flips snapshot.bamboo tall -> false
+  const bmIdx = w.food.findIndex((f) => f.type === "bamboo");
+  assert.ok(bmIdx >= 0);
+  assert.equal(snapshot(w).bamboo[0].tall, true);
+  w.food[bmIdx].ready = w.time + 3600;
+  assert.equal(
+    snapshot(w).bamboo.some((b) => !b.tall),
+    true,
+    "chewed bamboo shows as short stump in snapshot",
+  );
+
+  // Chronicle history advances and restores cleanly through hydrate()
+  w.time += 1800;
+  ecoPulse(w);
+  w.time += day;
+  population(w);
+  const snap = snapshot(w);
+  assert.ok(snap.history.length >= 2, "history records live pulses and daily milestones");
+  assert.ok(Array.isArray(snap.voices) && snap.voices.length >= 1, "snapshot surfaces live animal voices");
+
+  // Landmarks in world/land avoid artificial building names
+  assert.equal(
+    landmarks.some((l) => /Post|Cafe/i.test(l.name)),
+    false,
+    "wild jungle landmarks use pure natural names",
   );
 });

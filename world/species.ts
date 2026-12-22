@@ -100,7 +100,8 @@ export type Action =
   | "Singing"
   | "Flying"
   | "Basking"
-  | "Fishing";
+  | "Fishing"
+  | "Eating";
 export const lines: Record<Action, string[]> = {
   Watching: [
     "A little rustle beyond the leaves.",
@@ -133,6 +134,7 @@ export const lines: Record<Action, string[]> = {
   Flying: ["Up above the trees!"],
   Basking: ["A warm patch of sunlight."],
   Fishing: ["A flash beneath the water."],
+  Eating: ["Still warm.", "Fresh meat after the chase."],
 };
 
 export type ThoughtContext = {
@@ -254,6 +256,11 @@ const ACTION_SENSES: Partial<Record<Action, string[]>> = {
     "Still as a reed beside",
     "Waiting for silver fins at",
   ],
+  Eating: [
+    "Feeding over the fresh catch near",
+    "Tearing a warm meal beside",
+    "Quiet after the chase at",
+  ],
 };
 
 function pickSub(list: readonly string[], seed: number): string {
@@ -293,7 +300,10 @@ export function composeThought(ctx: ThoughtContext): string {
     return pickSub(neighborLines, r2);
   }
 
-  const senses = ACTION_SENSES[ctx.action];
+  const senses =
+    ctx.kind === "Fish" && ctx.action === "Following"
+      ? ["Gliding alongside the school near", "Cutting quiet ripples past"]
+      : ACTION_SENSES[ctx.action];
   if (senses && senses.length && r1 > 0.28) {
     const stem = pickSub(senses, r2);
     const w = ctx.weather.toLowerCase();
