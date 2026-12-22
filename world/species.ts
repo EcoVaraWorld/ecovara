@@ -100,7 +100,8 @@ export type Action =
   | "Singing"
   | "Flying"
   | "Basking"
-  | "Fishing";
+  | "Fishing"
+  | "Eating";
 export const lines: Record<Action, string[]> = {
   Watching: [
     "A little rustle beyond the leaves.",
@@ -133,4 +134,191 @@ export const lines: Record<Action, string[]> = {
   Flying: ["Up above the trees!"],
   Basking: ["A warm patch of sunlight."],
   Fishing: ["A flash beneath the water."],
+  Eating: ["Still warm.", "Fresh meat after the chase."],
 };
+
+export type ThoughtContext = {
+  action: Action;
+  kind: string;
+  place: string;
+  weather: string;
+  part: string;
+  food: number;
+  water: number;
+  energy: number;
+  neighbor?: string;
+  roll: number;
+};
+
+const ACTION_SENSES: Partial<Record<Action, string[]>> = {
+  Foraging: [
+    "Fresh shoots near",
+    "Turning damp leaves around",
+    "Hunting sweet roots beside",
+    "Checking fallen fruit under",
+  ],
+  Drinking: [
+    "Cool water lapping near",
+    "Ripples clearing along",
+    "Drinking deep beside",
+  ],
+  Resting: [
+    "Moss softens the ground at",
+    "Catching a quiet breath by",
+    "Warming stiff paws at",
+  ],
+  Sleeping: [
+    "Curled tight in the hush of",
+    "Eyes heavy beneath",
+  ],
+  Patrolling: [
+    "Following a fresh scent toward",
+    "Picking a soft path by",
+    "Stepping lightly past",
+  ],
+  Grazing: [
+    "Cropping tender blades around",
+    "Nibbling dew-wet shoots at",
+  ],
+  Swimming: [
+    "Cutting quiet ripples across",
+    "Gliding with the current near",
+  ],
+  Flying: [
+    "Banking above the canopy at",
+    "Skimming the treetops near",
+  ],
+  Exploring: [
+    "New tracks cutting across",
+    "Listening closely along",
+    "Reading the ground around",
+    "Following old bark marks near",
+  ],
+  Following: [
+    "Chasing drifting leaves through",
+    "Keeping close behind family near",
+  ],
+  Watching: [
+    "Branches stirring above",
+    "Watching the canopy shift over",
+    "Counting wingbeats past",
+  ],
+  Hunting: [
+    "Low to the ferns around",
+    "Ears pinned for rustling near",
+    "Tracking warm prints past",
+  ],
+  Calling: [
+    "Sending a clear note across",
+    "Listening for an answer past",
+  ],
+  Retrieving: [
+    "Digging up a saved bite near",
+    "Remembering the mossy cache at",
+  ],
+  Fleeing: [
+    "Dashing out from",
+    "Putting thorny cover beyond",
+  ],
+  Nursing: [
+    "Keeping the young warm at",
+    "Close watch over the den at",
+  ],
+  Grooming: [
+    "Combing burrs out near",
+    "Smoothing salt and dust off by",
+  ],
+  Caching: [
+    "Tucking away a bite under",
+    "Pressing moss over the stash at",
+  ],
+  Basking: [
+    "Soaking up warmth across",
+    "Stretched out flat beside",
+  ],
+  Sheltering: [
+    "Keeping dry beneath",
+    "Listening to the drip past",
+  ],
+  Bathing: [
+    "Splashing cool shallows around",
+    "Shaking bright droplets off at",
+  ],
+  Climbing: [
+    "Clinging high on rough bark at",
+    "Gazing out from high limbs at",
+  ],
+  Singing: [
+    "Letting a bright song carry at",
+    "Greeting the canopy choir around",
+  ],
+  Fishing: [
+    "Still as a reed beside",
+    "Waiting for silver fins at",
+  ],
+  Eating: [
+    "Feeding over the fresh catch near",
+    "Tearing a warm meal beside",
+    "Quiet after the chase at",
+  ],
+};
+
+function pickSub(list: readonly string[], seed: number): string {
+  if (!list.length) return "";
+  return list[Math.floor(Math.abs(seed) * list.length) % list.length];
+}
+
+export function composeThought(ctx: ThoughtContext): string {
+  const pool = lines[ctx.action];
+  const r1 = ctx.roll;
+  const r2 = (ctx.roll * 7.13) % 1;
+  const r3 = (ctx.roll * 13.37) % 1;
+
+  if (ctx.food < 22 && (ctx.action === "Foraging" || ctx.action === "Hunting" || ctx.action === "Grazing")) {
+    const hungerLines = [
+      `Stomach growling in ${ctx.place}.`,
+      `Need a real meal near ${ctx.place}.`,
+      `Slim pickings around ${ctx.place} today.`,
+    ];
+    if (r1 < 0.45) return pickSub(hungerLines, r2);
+  }
+
+  if (ctx.water < 24 && ctx.action !== "Drinking") {
+    const thirstLines = [
+      `Throat dry under the ${ctx.part.toLowerCase()} air.`,
+      `Time to find cool water soon.`,
+    ];
+    if (r1 < 0.3) return pickSub(thirstLines, r2);
+  }
+
+  if (ctx.neighbor && r1 < 0.24) {
+    const neighborLines = [
+      `${ctx.neighbor} is close by at ${ctx.place}.`,
+      `Sharing ${ctx.place} with ${ctx.neighbor}.`,
+      `Keeping an eye on ${ctx.neighbor} here.`,
+    ];
+    return pickSub(neighborLines, r2);
+  }
+
+  const senses =
+    ctx.kind === "Fish" && ctx.action === "Following"
+      ? ["Gliding alongside the school near", "Cutting quiet ripples past"]
+      : ACTION_SENSES[ctx.action];
+  if (senses && senses.length && r1 > 0.28) {
+    const stem = pickSub(senses, r2);
+    const w = ctx.weather.toLowerCase();
+    const wx = w === "breezy" ? "breeze" : w;
+    const p = ctx.part.toLowerCase();
+    if (r3 < 0.42 && wx !== "clear") {
+      return `${stem} ${ctx.place} in the ${wx}.`;
+    }
+    if (r3 < 0.72) {
+      return `${stem} ${ctx.place} this ${p}.`;
+    }
+    return `${stem} ${ctx.place}.`;
+  }
+
+  if (pool && pool.length) return pickSub(pool, r2);
+  return `Quiet moment at ${ctx.place}.`;
+}
+

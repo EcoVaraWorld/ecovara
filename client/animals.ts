@@ -1,7 +1,7 @@
 import { Batch, PI, transform } from "./art";
 import { ground, shore } from "../world/land";
 import { kinds } from "../world/species";
-import type { Visible } from "../world/sim";
+import type { Carcass, Visible } from "../world/sim";
 const ink = "#201b20",
   cream = "#fff4d2",
   dark = "#433336";
@@ -41,9 +41,11 @@ export function drawAnimal(
     bird = s.mode === "air",
     low = ["Crocodile", "Otter", "Mongoose", "Turtle", "Frog"].includes(k);
   const sleeping = a.act === "Sleeping" && !a.moving,
+    hunting = a.act === "Hunting",
+    eating = a.act === "Eating" && !a.moving,
     move = a.moving,
     phase = (t * (a.speed > 2 ? 13 : 7)) / Math.sqrt(s.size) + a.id;
-  const height = bird
+  const height = (bird
     ? 0.33
     : low
       ? 0.19
@@ -53,17 +55,17 @@ export function drawAnimal(
           ? 0.7
           : fox
             ? 0.49
-            : 0.43;
+            : 0.43) * (hunting ? 0.78 : 1);
   const swing = move ? Math.sin(phase) : 0;
   const lift =
-    height * (sleeping ? 0.57 : 1) +
+    height * (sleeping ? 0.57 : eating ? 0.78 : 1) +
     (move ? 0.035 * Math.abs(swing) : Math.sin(t * 2.6 + a.id) * 0.008);
   const root = transform(a.x, y, a.z, 0, a.angle, 0, scale);
   const body = transform(
     0,
     lift,
     0,
-    move ? Math.sin(phase * 2) * 0.03 : 0,
+    move ? Math.sin(phase * 2) * 0.03 : hunting ? 0.12 : 0,
     0,
     0,
     1,
@@ -186,6 +188,9 @@ export function drawAnimal(
         0.16,
         -0.13 * i,
       );
+    if (a.carrying) {
+      drawCarried(b, a.carrying, 0, neck - 0.05, k === "Owl" ? 0.44 : 0.58);
+    }
     return;
   }
   const thick = elephant || k === "Buffalo" || k === "Boar";
@@ -340,9 +345,16 @@ export function drawAnimal(
     );
   }
   b.parent = body;
-  const dip = ["Drinking", "Grazing", "Foraging"].includes(a.act) && !a.moving;
+  const dip =
+    ["Drinking", "Grazing", "Foraging", "Eating"].includes(a.act) && !a.moving;
   const h = deer ? 0.52 : elephant ? 0.136 : low ? 0.038 : fox ? 0.312 : 0.217;
-  const tilt = dip ? 1.17 : sleeping ? 0.62 : 0;
+  const tilt = dip
+    ? (eating ? 1.24 + Math.sin(t * 8 + a.id) * 0.11 : 1.17)
+    : sleeping
+      ? 0.62
+      : hunting
+        ? 0.34
+        : 0;
   b.parent = transform(0, 0, 0.29, tilt, 0, 0, 1, body);
   oval(
     color,
@@ -362,8 +374,8 @@ export function drawAnimal(
     0,
     h,
     0.19,
-    dip ? 0.3 : Math.sin(t * 1.38) * 0.045,
-    sleeping ? 1.2 : move ? 0 : Math.sin(0.79 * t) * 0.21 - 0.1,
+    (dip ? 0.3 : Math.sin(t * 1.38) * 0.045) + (eating ? Math.sin(t * 9 + a.id) * 0.16 : 0),
+    sleeping ? 1.2 : eating ? Math.sin(t * 4.5 + a.id) * 0.14 : move ? 0 : Math.sin(0.79 * t) * 0.21 - 0.1,
     Math.sin(t * 0.63) * 0.052,
     1,
     b.parent,
@@ -536,4 +548,50 @@ export function drawAnimal(
       oval("#fffef1", ex + 0.009, ey + 0.019, ez + 0.044, 0.011, 0.011, 0.007);
     }
   }
+  if (a.carrying) {
+    drawCarried(b, a.carrying, 0, -0.08, r * 1.48);
+  }
+}
+
+function drawCarried(
+  b: Batch,
+  item: string,
+  x: number,
+  y: number,
+  z: number,
+) {
+  if (item === "fruit" || item === "bamboo") {
+    b.add(
+      "round",
+      item === "fruit" ? "#fd7b27" : "#7ca843",
+      x,
+      y,
+      z,
+      0.085,
+      0.085,
+      0.11,
+    );
+    return;
+  }
+  const col =
+    (kinds as Record<string, { color: string }>)[item]?.color ?? "#ae8662";
+  b.add("round", col, x, y, z, 0.14, 0.095, 0.21, 0, 0.35, 0.2);
+  if (item === "Fish") {
+    b.add("wing", "#ffba50", x + 0.1, y, z - 0.06, 0.05, 0.08, 0.09, 0, 0.5, 0);
+  }
+}
+
+export function drawCarcass(b: Batch, c: Carcass, y: number) {
+  const s = kinds[c.kind],
+    scale = s.size * (0.58 + 0.42 * c.ratio),
+    root = transform(c.x, y + 0.08 * scale, c.z, 0, c.angle, PI * 0.48, scale);
+  b.parent = root;
+  const col = c.ratio > 0.55 ? s.color : "#8c6952";
+  b.add("round", col, 0, 0, 0, 0.22, 0.2, 0.48);
+  b.add("round", col, 0, 0.08, 0.36, 0.16, 0.15, 0.17);
+  for (const sgn of [-1, 1]) {
+    b.line(col, sgn * 0.12, -0.02, 0.18, sgn * 0.26, -0.14, 0.28, 0.045);
+    b.line(col, sgn * 0.12, -0.02, -0.2, sgn * 0.26, -0.14, -0.28, 0.045);
+  }
+  b.parent = transform(0, 0, 0);
 }

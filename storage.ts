@@ -58,7 +58,33 @@ export class Store {
     const s = JSON.parse(String(row.json));
     if (s.version !== 1 && s.version !== 2)
       throw Error("Unrecognized world version. Save left intact.");
-    return hydrate(s);
+    const w = hydrate(s);
+    if (!w.feed.length) {
+      const byId = new Map(w.animals.map((a) => [a.id, a]));
+      const past = this.db
+        .prepare(
+          "SELECT key,id,at,type,text FROM diary WHERE type='event' ORDER BY key DESC LIMIT 180",
+        )
+        .all() as unknown as Entry[];
+      for (const e of past.reverse()) {
+        if (
+          /(Died|Gave birth|Hunted|Caught a|came across|Arrived|Raised an alarm|left a )/.test(
+            e.text,
+          )
+        ) {
+          const who = byId.get(e.id);
+          if (who)
+            w.feed.push({
+              ...e,
+              key: String(e.key),
+              kind: who.kind,
+              name: who.name,
+            });
+        }
+      }
+      if (w.feed.length > 30) w.feed = w.feed.slice(-30);
+    }
+    return w;
   }
   save(w: World) {
     this.db.exec("BEGIN IMMEDIATE");

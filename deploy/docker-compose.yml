@@ -13,6 +13,9 @@ services:
     restart: unless-stopped
     environment:
       JUNGLE_SEED: ecovara
+    env_file:
+      - path: ../.env
+        required: false
     volumes:
       # the world (SQLite) and online backups live on the host, not in the container
       - ${ECOVARA_DATA:-/opt/ecovara/data}:/app/data

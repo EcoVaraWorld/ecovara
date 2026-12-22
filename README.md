@@ -62,4 +62,4 @@ The same SQLite file holds the world snapshot, the diary, the gift table (with p
 
 The server owns time, navigation, animal decisions and all persistence. The browser receives read-only snapshots over server-sent events. It smooths movement, animates original procedural low-poly models and generates ambient audio. Insects are lightweight visual populations and forage resources. The individually tracked vertebrates have distinct records, needs, relationships and histories. This is a stylized ecosystem with simplified ecology.
 
-Inspired by [Pikku](https://pikku.world/) by Hayden Bleasel. The environment, art and simulation are original to ECOVARA.
+Inspired by [Pino](https://pinos.world/) by [@3eyes_iii](https://x.com/3eyes_iii) and [Pikku](https://pikku.world/) by Hayden Bleasel. The environment, art and simulation are original to ECOVARA.

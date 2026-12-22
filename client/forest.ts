@@ -384,7 +384,7 @@ transformed.y -= power * sway * 0.016 * abs(sin(gust));`,
   for (let i = 0; i < 1160; i++) {
     const x = hash("blade", i) * 8 - 4,
       z = hash("blade2", i) * 6 + 7;
-    if (Math.hypot(x, z - 10) < 0.58) continue;
+    if (Math.hypot(x, z - 10) < 0.78) continue;
     const { f, b } = chunk(x, z),
       y = ground(x, z),
       l = 0.034 + 0.135 * hash("length", i);

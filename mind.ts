@@ -1,9 +1,127 @@
-import { hour, type World, type Entry } from "./world/sim";
-import { place } from "./world/land";
-import { weatherNames } from "./world/species";
-import { foxMood } from "./world/actions";
+import { hour, feedNote, note, type World, type Entry, type Animal, type WildlifeGoal } from "./world/sim";
+import { dist, place } from "./world/land";
+import { weatherNames, names, kinds } from "./world/species";
+import { applyAction, available, clockOf, foxMood, type ActionRequest } from "./world/actions";
 import { humanMood } from "./world/human";
 import { energyWord, moodWord } from "./world/feelings";
+import { landmarkKeys, offTrack, placeIds, places, type LandmarkKey, type PlaceId } from "./world/places";
+import { tide } from "./world/cycle";
+
+export type ProviderSpec = {
+  id: string;
+  url: string;
+  key: string;
+  model: string;
+  extraHeaders?: Record<string, string>;
+};
+
+export function configuredProviders(
+  env: Record<string, string | undefined> = process.env,
+): ProviderSpec[] {
+  const splitKeys = (single?: string, second?: string, many?: string) =>
+    [
+      ...(single ? single.split(",") : []),
+      ...(second ? [second] : []),
+      ...(many ? many.split(",") : []),
+    ]
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+  const ocFreeModels = [
+    "mimo-v2.6-flash-free",
+    "nemotron-3.5-lightning-free",
+    "deepseek-v4.1-flash-free",
+    "iceman-free",
+  ];
+
+  const list: ProviderSpec[] = [];
+  if (env.GEMINI_API_KEY)
+    list.push({
+      id: "gemini",
+      url: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+      key: env.GEMINI_API_KEY,
+      model: env.GEMINI_MODEL || "gemini-2.5-flash",
+    });
+
+  const groqKeys = splitKeys(env.GROQ_API_KEY, env.GROQ_API_KEY_2, env.GROQ_API_KEYS);
+  const groqModels = (env.GROQ_MODEL || "openai/gpt-oss-20b")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  groqKeys.forEach((key, idx) =>
+    groqModels.forEach((model, mIdx) =>
+      list.push({
+        id:
+          idx === 0 && mIdx === 0
+            ? "groq"
+            : mIdx === 0
+              ? `groq-${idx + 1}`
+              : `groq-${idx + 1}-m${mIdx + 1}`,
+        url: "https://api.groq.com/openai/v1/chat/completions",
+        key,
+        model,
+      }),
+    ),
+  );
+
+  if (env.OPENAI_API_KEY)
+    list.push({
+      id: "openai",
+      url: "https://api.openai.com/v1/chat/completions",
+      key: env.OPENAI_API_KEY,
+      model: env.OPENAI_MODEL || "gpt-4o-mini",
+    });
+  if (env.OPENROUTER_API_KEY)
+    list.push({
+      id: "openrouter",
+      url: "https://openrouter.ai/api/v1/chat/completions",
+      key: env.OPENROUTER_API_KEY,
+      model: env.OPENROUTER_MODEL || "meta-llama/llama-3.3-70b-instruct:free",
+      extraHeaders: { "HTTP-Referer": "https://ecovara.world", "X-Title": "ECOVARA" },
+    });
+  if (env.MISTRAL_API_KEY)
+    list.push({
+      id: "mistral",
+      url: "https://api.mistral.ai/v1/chat/completions",
+      key: env.MISTRAL_API_KEY,
+      model: env.MISTRAL_MODEL || "mistral-small-latest",
+    });
+
+  const ocKeys = splitKeys(
+    env.OPENCODE_API_KEY,
+    env.OPENCODE_API_KEY_2,
+    env.OPENCODE_API_KEYS,
+  );
+  ocKeys.forEach((key, idx) =>
+    list.push({
+      id: idx === 0 ? "opencode" : `opencode-${idx + 1}`,
+      url: "https://opencode.ai/inference/openai/v1/chat/completions",
+      key,
+      model: env.OPENCODE_MODEL || ocFreeModels[idx % ocFreeModels.length],
+    }),
+  );
+
+  if (env.AI_BASE_URL)
+    list.push({
+      id: "custom",
+      url: env.AI_BASE_URL.replace(/\/+$/, "") + "/chat/completions",
+      key: env.AI_API_KEY || "local",
+      model: env.AI_MODEL || "llama3.2",
+    });
+
+  const preferred = (env.AI_PROVIDER || "").toLowerCase();
+  if (preferred) {
+    list.sort((a, b) =>
+      a.id.startsWith(preferred) === b.id.startsWith(preferred)
+        ? 0
+        : a.id.startsWith(preferred)
+          ? -1
+          : 1,
+    );
+  }
+  return list;
+}
+
 export function check(raw: string) {
   const s = raw
     .replace(/<think>[\s\S]*?<\/think>/gi, "")
@@ -20,6 +138,26 @@ export function check(raw: string) {
     return;
   return s;
 }
+
+function parseJsonObject(raw: string): Record<string, unknown> | null {
+  const stripped = raw
+    .replace(/<think>[\s\S]*?<\/think>/gi, "")
+    .replace(/^```(?:json)?\s*/i, "")
+    .replace(/\s*```$/i, "")
+    .trim();
+  const start = stripped.indexOf("{");
+  const end = stripped.lastIndexOf("}");
+  if (start < 0 || end <= start) return null;
+  try {
+    const parsed = JSON.parse(stripped.slice(start, end + 1));
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 export class Voice {
   next = 0;
   skip = 0;
@@ -41,15 +179,14 @@ export class Voice {
   };
   constructor(
     public replace: (e: Entry, line: string) => void,
-    public env = process.env,
-    public request = fetch,
+    public env: Record<string, string | undefined> = process.env,
+    public request: typeof fetch = fetch,
   ) {}
   offer(w: World, e: Entry) {
-    if (
-      e.type !== "thought" ||
-      (!this.env.OPENCODE_API_KEY && !this.env.GROQ_API_KEY)
-    )
-      return;
+    if (e.type !== "thought") return;
+    const hasLegacy = !!(this.env.OPENCODE_API_KEY || this.env.GROQ_API_KEY);
+    const providers = configuredProviders(this.env);
+    if (!hasLegacy && !providers.length) return;
     const a = w.animals.find((a) => a.id === e.id);
     const h = a ? undefined : w.humans.find((hm) => hm.id === e.id);
     if (!a && !h) return;
@@ -103,14 +240,9 @@ export class Voice {
     this.pending = undefined;
     const oc = this.env.OPENCODE_API_KEY,
       g = this.env.GROQ_API_KEY;
-    if (!oc || now < this.skip) job.index = 2;
-    if (job.index === 2 && !g) return;
-    const i = job.index,
-      model = [
-        "nemotron-3.5-lightning-free",
-        "muse-ember-1.1-free",
-        "openai/gpt-oss-20b",
-      ][i];
+    const extra = configuredProviders(this.env).filter(
+      (p) => !p.id.startsWith("opencode") && !p.id.startsWith("groq"),
+    );
     const messages = [
       {
         role: "system",
@@ -120,36 +252,61 @@ export class Voice {
       },
       { role: "user", content: job.context },
     ];
+
+    if (!oc || now < this.skip) {
+      if (job.index < 2) job.index = 2;
+    }
+    if (job.index === 2 && !g) {
+      job.index = 3;
+    }
+
+    const i = job.index;
+    const extraSpec = i >= 3 ? extra[i - 3] : undefined;
+    if (i >= 3 && !extraSpec) {
+      if (!oc && !g && !extra.length) return;
+      return;
+    }
+
+    const model =
+      i < 3
+        ? [
+            "nemotron-3.5-lightning-free",
+            "muse-ember-1.1-free",
+            "openai/gpt-oss-20b",
+          ][i]
+        : extraSpec!.model;
+    const url =
+      i === 2
+        ? "https://api.groq.com/openai/v1/chat/completions"
+        : i < 2
+          ? "https://opencode.ai/inference/openai/v1/" +
+            (i === 1 ? "responses" : "chat/completions")
+          : extraSpec!.url;
+    const bearer = i === 2 ? g : i < 2 ? oc : extraSpec!.key;
+
     this.next = now + 12000;
     this.busy = true;
     this.turns++;
     let ok = false;
     try {
-      const res = await this.request(
-        i === 2
-          ? "https://api.groq.com/openai/v1/chat/completions"
-          : "https://opencode.ai/inference/openai/v1/" +
-              (i === 1 ? "responses" : "chat/completions"),
-        {
-          method: "POST",
-          headers: {
-            Authorization: "Bearer " + (i === 2 ? g : oc),
-            "Content-Type": "application/json",
-          },
-          signal: AbortSignal.timeout(8500),
-          body: JSON.stringify(
-            i === 1
-              ? { model, input: messages }
-              : {
-                  model,
-                  messages,
-                  ...(i === 2
-                    ? { reasoning_effort: "low", max_tokens: 80 }
-                    : {}),
-                },
-          ),
+      const res = await this.request(url, {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer " + bearer,
+          "Content-Type": "application/json",
+          ...(extraSpec?.extraHeaders || {}),
         },
-      );
+        signal: AbortSignal.timeout(8500),
+        body: JSON.stringify(
+          i === 1
+            ? { model, input: messages }
+            : {
+                model,
+                messages,
+                ...(i === 2 ? { reasoning_effort: "low", max_tokens: 80 } : { max_tokens: 80 }),
+              },
+        ),
+      });
       if ([403, 429].includes(res.status) && i < 2) this.skip = now + 1800000;
       if (res.ok) {
         const json = await res.json();
@@ -173,9 +330,422 @@ export class Voice {
       this.busy = false;
       if (!ok) this.failures++;
     }
-    if (i < 2) {
-      job.index++;
+    if (i + 1 < 3 + extra.length) {
+      job.index = i + 1;
       this.pending = job;
     } else this.label = "Local";
   }
 }
+
+export type DecisionRecord = {
+  id?: number;
+  who: string;
+  kind: string;
+  provider: string;
+  model: string;
+  summary: string;
+  at: number;
+};
+
+const VALID_GOALS = new Set<WildlifeGoal>([
+  "forage",
+  "hunt",
+  "drink",
+  "rest",
+  "explore",
+  "mate",
+  "hide",
+  "social",
+]);
+
+/**
+ * Sparse multi-provider AI director: runs real action decisions for Ember and
+ * batches 5 species per single API call every ~45 seconds instead of calling
+ * every tick or every millisecond.
+ */
+export class WildMind {
+  busy = false;
+  foxTurns = 0;
+  wildlifeTurns = 0;
+  failures = 0;
+  lastAt = 0;
+  lastProvider = "";
+  lastModel = "";
+  nextFoxAt = 0;
+  nextWildAt = 0;
+  cursor = 0;
+  rotateIndex = 0;
+  skipUntil = new Map<string, number>();
+  recent: DecisionRecord[] = [];
+
+  constructor(
+    public env: Record<string, string | undefined> = process.env,
+    public request: typeof fetch = fetch,
+  ) {}
+
+  intervalMs() {
+    const raw = Number(this.env.AI_DECISION_MS || 45000);
+    return Number.isFinite(raw) ? Math.max(10000, raw) : 45000;
+  }
+
+  providers(now = Date.now()): ProviderSpec[] {
+    return configuredProviders(this.env).filter(
+      (p) => (this.skipUntil.get(`${p.id}:${p.model}`) ?? 0) <= now,
+    );
+  }
+
+  enabled() {
+    return configuredProviders(this.env).length > 0;
+  }
+
+  readyForFox(w: World, now = Date.now()) {
+    if (this.busy || !this.providers(now).length || now < this.nextFoxAt)
+      return false;
+    const fox = w.animals.find((a) => a.id === w.fox && a.dead === undefined);
+    return !!(fox && fox.act !== "Sleeping");
+  }
+
+  status(now = Date.now()) {
+    const all = configuredProviders(this.env);
+    return {
+      active: this.providers(now).length > 0 && (this.foxTurns + this.wildlifeTurns > 0 || all.length > 0),
+      providers: all.map((p) => p.id),
+      provider: this.lastProvider || (all[0]?.id ?? "local"),
+      model: this.lastModel || (all.length ? all[0].model : "Local"),
+      intervalMs: this.intervalMs(),
+      foxTurns: this.foxTurns,
+      wildlifeTurns: this.wildlifeTurns,
+      failures: this.failures,
+      lastAt: this.lastAt,
+      recent: this.recent.slice(-8).reverse(),
+    };
+  }
+
+  /** Safe public status without exposing backend AI provider names or model strings. */
+  publicStatus(now = Date.now()) {
+    const enabled = this.providers(now).length > 0;
+    const nextMs = Math.min(this.nextFoxAt, this.nextWildAt);
+    return {
+      active: enabled,
+      phase: this.busy ? "thinking" : "observing",
+      nextInSec: enabled ? Math.max(0, Math.ceil((nextMs - now) / 1000)) : 0,
+      intervalMs: this.intervalMs(),
+      foxTurns: this.foxTurns,
+      wildlifeTurns: this.wildlifeTurns,
+      failures: this.failures,
+      lastAt: this.lastAt,
+      recent: this.recent
+        .slice(-8)
+        .reverse()
+        .map(({ id, who, kind, summary, at }) => ({
+          id,
+          who,
+          kind,
+          summary,
+          at,
+        })),
+    };
+  }
+
+  private pushRecord(r: DecisionRecord) {
+    this.recent.push(r);
+    if (this.recent.length > 16) this.recent = this.recent.slice(-16);
+  }
+
+  private async askJson(
+    messages: { role: "system" | "user"; content: string }[],
+    maxTokens: number,
+    now: number,
+  ): Promise<{ spec: ProviderSpec; data: Record<string, unknown> } | null> {
+    const ready = this.providers(now);
+    if (!ready.length) return null;
+    const start = this.rotateIndex % ready.length;
+    this.rotateIndex++;
+
+    for (let step = 0; step < ready.length; step++) {
+      const spec = ready[(start + step) % ready.length];
+      try {
+        const res = await this.request(spec.url, {
+          method: "POST",
+          headers: {
+            Authorization: "Bearer " + spec.key,
+            "Content-Type": "application/json",
+            ...(spec.extraHeaders || {}),
+          },
+          signal: AbortSignal.timeout(12000),
+          body: JSON.stringify({
+            model: spec.model,
+            temperature: 0.4,
+            max_tokens: spec.model.includes("gpt-oss")
+              ? Math.max(maxTokens, 650)
+              : maxTokens,
+            ...(spec.model.includes("gpt-oss") ? { reasoning_effort: "low" } : {}),
+            response_format: { type: "json_object" },
+            messages,
+          }),
+        });
+        if ([401, 403, 404, 429].includes(res.status)) {
+          this.skipUntil.set(`${spec.id}:${spec.model}`, now + 30 * 60 * 1000);
+          continue;
+        }
+        if (!res.ok) continue;
+        const json = (await res.json()) as {
+          choices?: { message?: { content?: string | null } }[];
+        };
+        const raw = json.choices?.[0]?.message?.content ?? "";
+        const data = parseJsonObject(raw);
+        if (data) return { spec, data };
+      } catch {
+        continue;
+      }
+    }
+    this.failures++;
+    return null;
+  }
+
+  /** Step at most one sparse AI turn per tick when providers are configured. */
+  async pump(w: World, now = Date.now()): Promise<boolean> {
+    if (this.busy || !this.providers(now).length) return false;
+    const cadence = this.intervalMs();
+    const fox = w.animals.find((a) => a.id === w.fox && a.dead === undefined);
+
+    if (
+      fox &&
+      !fox.plan &&
+      fox.act !== "Sleeping" &&
+      now >= this.nextFoxAt
+    ) {
+      this.busy = true;
+      this.nextFoxAt = now + Math.max(20000, Math.round(cadence * 0.8));
+      try {
+        return await this.planFox(w, fox, now);
+      } finally {
+        this.busy = false;
+      }
+    }
+
+    if (now >= this.nextWildAt) {
+      this.busy = true;
+      this.nextWildAt = now + cadence;
+      try {
+        return await this.planWildlife(w, now);
+      } finally {
+        this.busy = false;
+      }
+    }
+    return false;
+  }
+
+  async planFox(w: World, fox: Animal, now = Date.now()): Promise<boolean> {
+    const tideNow = tide(clockOf(w), w.seed);
+    const mood = foxMood(w, fox);
+    const avail = available(w, fox);
+    const unvisited = placeIds.filter((p) => !fox.visited.includes(p));
+    const undiscovered = landmarkKeys.filter(
+      (k) => !fox.known.includes(k) && (k !== "pools" || tideNow.pools),
+    );
+    const sys =
+      `You are ${fox.name}, a wild fox living on ECOVARA. Choose your NEXT real action as JSON ONLY: ` +
+      `{"action":"go_to"|"wander"|"use_place"|"inspect"|"think"|"watch"|"browse"|"make"|"arrange"|"decorate"|"rummage"|"say"|"wait","place"?:PlaceId,"landmark"?:LandmarkKey,"text"?:string,"minutes"?:number,"thought"?:string}. ` +
+      `Valid PlaceIds: ${placeIds.join(",")}. Valid LandmarkKeys: ${landmarkKeys.join(",")}. ` +
+      `Prefer exploring unvisited places/landmarks, caring for low needs, or making/watching things rather than repeating. Keep "thought" a single plain sensory sentence under 15 words.`;
+    const usr = JSON.stringify({
+      here: fox.here,
+      placeName: places[fox.here]?.name,
+      landmark: fox.landmark || null,
+      weather: weatherNames[w.weather],
+      tidePoolsOpen: tideNow.pools,
+      needs: {
+        belly: Math.round(fox.food),
+        rest: Math.round(fox.energy),
+        social: Math.round(fox.social),
+        curiosity: Math.round(fox.wonder),
+        comfort: Math.round(fox.comfort),
+        mood: moodWord(mood),
+      },
+      unvisitedPlaces: unvisited,
+      undiscoveredLandmarks: undiscovered,
+      recentMemory: fox.memory.slice(0, 2),
+      lastRefusal: fox.refusal || null,
+      available: avail,
+    });
+
+    const out = await this.askJson(
+      [
+        { role: "system", content: sys },
+        { role: "user", content: usr },
+      ],
+      180,
+      now,
+    );
+    if (!out) return false;
+    const { spec, data } = out;
+    const act = String(data.action || "");
+    let req: ActionRequest | null = null;
+    if (act === "go_to" && placeIds.includes(data.place as PlaceId)) {
+      req = { action: "go_to", place: data.place as PlaceId };
+    } else if (act === "wander") {
+      const lm = landmarkKeys.includes(data.landmark as LandmarkKey)
+        ? (data.landmark as LandmarkKey)
+        : undefined;
+      req = lm ? { action: "wander", landmark: lm } : { action: "wander" };
+    } else if (act === "say" && typeof data.text === "string" && data.text.trim()) {
+      req = { action: "say", text: data.text.trim().slice(0, 140) };
+    } else if (act === "wait") {
+      req = { action: "wait", minutes: Math.min(20, Math.max(1, Number(data.minutes) || 5)) };
+    } else if (
+      ["use_place", "inspect", "think", "watch", "browse", "make", "arrange", "decorate", "rummage"].includes(
+        act,
+      )
+    ) {
+      req = { action: act as "use_place" };
+    }
+
+    if (!req) {
+      delete w.aiFoxReadyUntil;
+      return false;
+    }
+    if (fox.plan?.action === "wait") fox.plan = null;
+    const res = applyAction(w, fox, req);
+    delete w.aiFoxReadyUntil;
+    const thought = typeof data.thought === "string" ? check(data.thought) : undefined;
+    if (thought) {
+      fox.thought = thought;
+      fox.thoughtAt = w.time;
+      note(w, fox, thought, "thought");
+    }
+    this.foxTurns++;
+    this.failures = 0;
+    this.lastAt = w.time;
+    this.lastProvider = spec.id;
+    this.lastModel = spec.model;
+    const cleanReason = res.ok
+      ? ""
+      : res.reason.split(".")[0].trim().slice(0, 46);
+    this.pushRecord({
+      id: fox.id,
+      who: fox.name,
+      kind: "Fox",
+      provider: spec.id,
+      model: spec.model,
+      summary: res.ok
+        ? `${req.action}${"place" in req && req.place ? " -> " + places[req.place].name : "landmark" in req && req.landmark ? " -> " + offTrack[req.landmark].name : ""}`
+        : `tried ${req.action} (${cleanReason})`,
+      at: w.time,
+    });
+    return true;
+  }
+
+  /** Batch up to 5 different non-fox species in ONE single AI call. */
+  async planWildlife(w: World, now = Date.now()): Promise<boolean> {
+    const liveAnimals = w.animals.filter(
+      (a) => a.dead === undefined && a.id !== w.fox,
+    );
+    if (!liveAnimals.length) return false;
+
+    const picked: Animal[] = [];
+    const seenKinds = new Set<string>();
+    const totalKinds = names.length;
+    for (let i = 0; i < totalKinds && picked.length < 5; i++) {
+      const k = names[(this.cursor + i) % totalKinds];
+      if (k === "Fox" || seenKinds.has(k)) continue;
+      const candidates = liveAnimals.filter((a) => a.kind === k);
+      if (!candidates.length) continue;
+      const chosen = candidates[(this.wildlifeTurns + i) % candidates.length];
+      seenKinds.add(k);
+      picked.push(chosen);
+    }
+    this.cursor = (this.cursor + 5) % totalKinds;
+    if (!picked.length) return false;
+
+    const summary = picked.map((a) => {
+      const hasMate = liveAnimals.some(
+        (b) => b.kind === a.kind && b.female !== a.female && dist(a, b) < 85,
+      );
+      return {
+        id: a.id,
+        kind: a.kind,
+        name: a.name,
+        diet: kinds[a.kind].diet,
+        food: Math.round(a.food),
+        water: Math.round(a.water),
+        energy: Math.round(a.energy),
+        act: a.act,
+        near: place(a),
+        mateNearby: hasMate,
+      };
+    });
+
+    const sys =
+      `You guide wild jungle animals in ECOVARA across species with ONE batch JSON response. ` +
+      `Return ONLY JSON: {"decisions":[{"id":number,"goal":"forage"|"hunt"|"drink"|"rest"|"explore"|"mate"|"hide"|"social","place"?:PlaceId,"thought":string}]}. ` +
+      `Valid PlaceIds: ${placeIds.join(",")}. ` +
+      `Pick instincts that make ecological sense (hunters hunt/patrol, thirsty drink, fertile adults seek mates, tired rest). Each "thought" must be <=14 words first-person sensory animal voice, no quotes/emoji.`;
+
+    const out = await this.askJson(
+      [
+        { role: "system", content: sys },
+        {
+          role: "user",
+          content: JSON.stringify({
+            weather: weatherNames[w.weather],
+            hour: Math.floor(hour(w)),
+            animals: summary,
+          }),
+        },
+      ],
+      340,
+      now,
+    );
+    if (!out || !Array.isArray(out.data.decisions)) return false;
+
+    const { spec, data } = out;
+    const byId = new Map(picked.map((a) => [a.id, a]));
+    let applied = 0;
+
+    for (const rawItem of data.decisions as unknown[]) {
+      if (!rawItem || typeof rawItem !== "object") continue;
+      const item = rawItem as Record<string, unknown>;
+      const animal = byId.get(Number(item.id));
+      if (!animal) continue;
+      const goal = VALID_GOALS.has(item.goal as WildlifeGoal)
+        ? (item.goal as WildlifeGoal)
+        : undefined;
+      if (goal) {
+        animal.aiGoal = goal;
+        if (placeIds.includes(item.place as PlaceId)) {
+          animal.aiPlace = item.place as PlaceId;
+        } else delete animal.aiPlace;
+        animal.aiUntil = w.time + 180;
+      }
+      const thought = typeof item.thought === "string" ? check(item.thought) : undefined;
+      if (thought) {
+        animal.thought = thought;
+        animal.thoughtAt = w.time;
+        note(w, animal, thought, "thought");
+      }
+      if (goal || thought) {
+        applied++;
+        this.pushRecord({
+          id: animal.id,
+          who: animal.name,
+          kind: animal.kind,
+          provider: spec.id,
+          model: spec.model,
+          summary: `${goal ?? "thought"}${animal.aiPlace ? " @ " + places[animal.aiPlace].name : ""}`,
+          at: w.time,
+        });
+      }
+    }
+
+    if (!applied) return false;
+    this.wildlifeTurns++;
+    this.failures = 0;
+    this.lastAt = w.time;
+    this.lastProvider = spec.id;
+    this.lastModel = spec.model;
+    return true;
+  }
+}
+
+void feedNote;

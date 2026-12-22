@@ -7,10 +7,10 @@ import {
   placeIds,
 } from "./places";
 import type { PlaceId, LandmarkKey } from "./places";
-import { tide, sleepTime } from "./cycle";
+import { part, tide, sleepTime } from "./cycle";
 import { moodValue, type Need, needValue } from "./feelings";
-import { day, kinds } from "./species";
-import type { Animal, World } from "./sim";
+import { canHunt, composeThought, day, kinds, weatherNames, type Action } from "./species";
+import { claimKill, finishMeal, type Animal, type World } from "./sim";
 
 // The fox's action layer: the thirteen things a mind may ask for (plus post, reply and
 // write when the world offers them). Every request either starts something or is refused
@@ -181,6 +181,36 @@ function settime(w: World, a: Animal, plan: Plan) {
       : Math.max(w.time + 1, Math.min(plan.until, w.time + 10));
 }
 
+function foxThought(w: World, a: Animal, placeLabel: string, actName: Action) {
+  if (a.thoughtAt && w.time - a.thoughtAt < 25) return;
+  const naturalLabel =
+    placeLabel === "Salt Lick Cafe"
+      ? "Mineral Salt Lick"
+      : placeLabel === "Falls Shed"
+        ? "Silver Falls Glade"
+        : placeLabel === "The Post Office"
+          ? "South Shore"
+          : placeLabel === "Lotus Jetty"
+            ? "Lotus Bank"
+            : placeLabel;
+  const lineText = composeThought({
+    action: actName,
+    kind: a.kind,
+    place: naturalLabel,
+    weather: weatherNames[w.weather] ?? "Clear",
+    part: part(clockOf(w)),
+    food: a.food,
+    water: a.water,
+    energy: a.energy,
+    roll: hash(w.seed, a.id, ++a.turn, "fox-thought"),
+  });
+  if (lineText) {
+    a.thought = lineText;
+    a.thoughtAt = w.time;
+    line(w, a, lineText, "thought");
+  }
+}
+
 function startWalk(
   w: World,
   a: Animal,
@@ -206,6 +236,12 @@ function startWalk(
   delete a.target;
   a.until = w.time + 99999;
   a.next = w.time + 1;
+  foxThought(
+    w,
+    a,
+    landmark ? offTrack[landmark].name : places[destPlace].name,
+    "Exploring",
+  );
   return true;
 }
 
@@ -230,8 +266,13 @@ function startDo(
   a.speed = 0;
   a.act = act as Animal["act"];
   a.doing = doing;
+  if (action !== "sleep" && action !== "nap" && action !== "wait") {
+    foxThought(w, a, label(a), a.act);
+  }
   settime(w, a, a.plan);
 }
+
+const BED_RADIUS = 0.75;
 
 /** Starts or asks for one of the actions. `say` works even mid-action; `wait` can be cut short. */
 export function applyAction(
@@ -298,7 +339,7 @@ export function applyAction(
     case "go_to": {
       const dest = req.place;
       if (!places[dest]) return refuse(w, a, "There is no such place.", a.name + " set off for nowhere and stopped.");
-      if (!atLm && dest === here)
+      if (!atLm && dest === here && dist(a, places[dest].at) <= BED_RADIUS)
         return refuse(
           w,
           a,
@@ -782,6 +823,17 @@ function arrive(w: World, a: Animal, plan: Plan) {
       gain(a, "Curiosity", 15);
       if (newToday) addMood(w, a, LIFT);
       line(w, a, a.name + " came across " + lm.name + ".", "event");
+      if (!Array.isArray(w.feed)) w.feed = [];
+      w.feed.push({
+        id: a.id,
+        kind: a.kind,
+        name: a.name,
+        text: "Discovered " + lm.name + ".",
+        at: w.time,
+        type: "event",
+        key: String(w.serial),
+      });
+      if (w.feed.length > 30) w.feed = w.feed.slice(-30);
     } else {
       if (gain(a, "Curiosity", 5)) addMood(w, a, LIFT);
       line(w, a, a.name + " walked out to " + lm.name + ".", "event");
@@ -882,7 +934,25 @@ function shelterNear(w: World, a: Animal): PlaceId {
 }
 
 const SOCIAL_PLACES: PlaceId[] = ["cafe", "jetty", "post"];
-const CURIOUS_PLACES: PlaceId[] = ["lookout", "shed", "cove"];
+const CURIOUS_PLACES: PlaceId[] = ["lookout", "shed", "cove", "jetty", "post"];
+const COMFORT_PLACES: PlaceId[] = ["soak", "cove", "shed", "hollow"];
+
+function dayPartPlaces(p: ReturnType<typeof part>): PlaceId[] {
+  switch (p) {
+    case "Dawn":
+      return ["lookout", "jetty", "leafy"];
+    case "Morning":
+      return ["leafy", "cafe", "post"];
+    case "Midday":
+      return ["soak", "shed", "hollow"];
+    case "Afternoon":
+      return ["cove", "jetty", "lookout"];
+    case "Dusk":
+      return ["jetty", "cove", "post"];
+    default:
+      return ["hollow", "shed", "lookout"];
+  }
+}
 
 // Prechecks mirror applyAction's refusals so the stand-in never spams the diary with
 // refused attempts: one action per turn, and a wait when nothing else can be done.
@@ -928,8 +998,25 @@ function goUse(w: World, a: Animal, target: PlaceId): boolean {
   return canGo(w, a, target) && applyAction(w, a, { action: "go_to", place: target }).ok;
 }
 
-/** The scripted stand-in: tends the lowest need, wanders, shelters from rain, says nothing. */
-function standIn(w: World, a: Animal) {
+/** The scripted stand-in: tends the lowest need, hunts/scavenges when hungry, shelters from rain. */
+function standIn(w: World, a: Animal, near: Animal[] = []) {
+  // emergency rest when a sleep has been missed (once every four hours at most)
+  if (a.energy < 9 && !cooled(a, "nap", w)) {
+    startNap(w, a);
+    return;
+  }
+  if (
+    w.aiFoxReadyUntil &&
+    w.time < w.aiFoxReadyUntil &&
+    a.water >= 28 &&
+    a.food >= 20 &&
+    a.energy >= 12
+  ) {
+    a.act = "Watching";
+    a.doing = "Deciding what to do next";
+    a.next = w.time + 3;
+    return;
+  }
   const lm = a.landmark ? offTrack[a.landmark] : null;
   const tideNow = tide(clockOf(w), w.seed);
   if (lm) {
@@ -966,11 +1053,6 @@ function standIn(w: World, a: Animal) {
     applyAction(w, a, { action: "wait", minutes: 2 });
     return;
   }
-  // emergency rest when a sleep has been missed (once every four hours at most)
-  if (a.energy < 9 && !cooled(a, "nap", w)) {
-    startNap(w, a);
-    return;
-  }
   const place = places[a.here];
   const rain = w.weather === 3 || w.weather === 4;
   const pressing = Math.min(a.food, a.social, a.wonder, a.comfort);
@@ -984,6 +1066,71 @@ function standIn(w: World, a: Animal) {
   if (a.water < 36) {
     if (goUse(w, a, "soak")) return;
   }
+  if (!rain && a.food < 72 && !a.plan && a.act !== "Hunting" && a.act !== "Eating") {
+    let bestCarIdx = -1;
+    let bestCarDist = 22;
+    for (let i = 0; i < w.food.length; i++) {
+      const f = w.food[i];
+      if (
+        f.type !== "carrion" ||
+        f.ready > w.time ||
+        (f.expires !== undefined && f.expires <= w.time)
+      )
+        continue;
+      const d = dist(a, f);
+      if (d < bestCarDist) {
+        bestCarDist = d;
+        bestCarIdx = i;
+      }
+    }
+    if (bestCarIdx >= 0) {
+      const car = w.food[bestCarIdx];
+      const path =
+        dist(a, car) > 0.9 ? route({ x: a.x, z: a.z }, { x: car.x, z: car.z }, "land") : [];
+      if (dist(a, car) <= 0.9 || path.length) {
+        a.act = "Eating";
+        a.path = path;
+        a.resource = bestCarIdx;
+        delete a.target;
+        a.speed = path.length ? 1.85 : 0;
+        a.until = w.time + 20;
+        a.next = w.time + 1;
+        a.doing = "Eating " + (car.kind ? car.kind.toLowerCase() : "carrion");
+        a.thought = `Found fresh ${car.kind ? car.kind.toLowerCase() : "meat"} near ${label(a)}.`;
+        a.thoughtAt = w.time;
+        line(w, a, a.thought, "thought");
+        return;
+      }
+    }
+    if (a.food < 64 && near.length) {
+      let bestPrey: Animal | undefined;
+      let bestDist = 16;
+      for (const b of near) {
+        if (b.id === a.id || b.dead !== undefined || !canHunt("Fox", b.kind)) continue;
+        const d = dist(a, b);
+        if (d < bestDist) {
+          bestDist = d;
+          bestPrey = b;
+        }
+      }
+      if (bestPrey) {
+        const chase = route({ x: a.x, z: a.z }, { x: bestPrey.x, z: bestPrey.z }, "land");
+        if (chase.length || dist(a, bestPrey) < 1.8) {
+          a.act = "Hunting";
+          a.target = bestPrey.id;
+          a.path = chase;
+          a.speed = 3.8;
+          a.until = w.time + 22;
+          a.next = w.time + 1;
+          a.doing = "Hunting " + bestPrey.kind.toLowerCase();
+          a.thought = `Stalking a ${bestPrey.kind.toLowerCase()} near ${label(a)}.`;
+          a.thoughtAt = w.time;
+          line(w, a, a.thought, "thought");
+          return;
+        }
+      }
+    }
+  }
   const order: [Need, number][] = [
     ["Belly", a.food],
     ["Social", a.social],
@@ -996,9 +1143,76 @@ function standIn(w: World, a: Animal) {
   const low = order[0][1];
   const u = hash(w.seed, a.id, Math.floor(w.time / 8), "stand-in");
   const hereLm = landmarksAt(a.here, tideNow.pools);
-  if (low > 38 && u < 0.16) {
-    const target =
-      hereLm.length && u < 0.08
+
+  // Tend home occasionally at hollow or shed before drifting elsewhere.
+  if (
+    (a.here === "hollow" || a.here === "shed") &&
+    low > 28 &&
+    recently(a, "tend") < 2 &&
+    hash(w.seed, a.id, Math.floor(w.time / 90), "tend-home") < 0.14
+  ) {
+    const pickTend =
+      a.here === "hollow" && u < 0.34
+        ? ({ action: "decorate" } as const)
+        : u < 0.67
+          ? ({ action: "arrange" } as const)
+          : ({ action: "rummage" } as const);
+    if (applyAction(w, a, pickTend).ok) {
+      a.next = w.time + 20;
+      return;
+    }
+  }
+
+  // When no need is urgent, discover unvisited places and off-track landmarks first.
+  if (low > 30) {
+    const newHereLm = hereLm.filter((l) => !a.known.includes(l.key));
+    if (newHereLm.length && canWander(w, a)) {
+      const target =
+        newHereLm[
+          Math.floor(
+            hash(w.seed, a.id, Math.floor(w.time / 12), "new-lm") *
+              newHereLm.length,
+          ) % newHereLm.length
+        ];
+      if (applyAction(w, a, { action: "wander", landmark: target.key }).ok) return;
+    }
+    const unvisited = placeIds.filter(
+      (pid) => pid !== a.here && !a.visited.includes(pid) && canGo(w, a, pid),
+    );
+    if (
+      unvisited.length &&
+      hash(w.seed, a.id, Math.floor(w.time / 12), "unvisited") < 0.68
+    ) {
+      const pid =
+        unvisited[
+          Math.floor(
+            hash(w.seed, a.id, Math.floor(w.time / 16), "pick-place") *
+              unvisited.length,
+          ) % unvisited.length
+        ];
+      if (applyAction(w, a, { action: "go_to", place: pid }).ok) return;
+    }
+    const unknownLms = Object.values(offTrack).filter(
+      (l) => !a.known.includes(l.key) && (l.key !== "pools" || tideNow.pools),
+    );
+    if (
+      unknownLms.length &&
+      hash(w.seed, a.id, Math.floor(w.time / 16), "seek-lm") < 0.45
+    ) {
+      const target =
+        unknownLms[
+          Math.floor(
+            hash(w.seed, a.id, Math.floor(w.time / 24), "lm-base") *
+              unknownLms.length,
+          ) % unknownLms.length
+        ];
+      if (target.base !== a.here && canGo(w, a, target.base)) {
+        applyAction(w, a, { action: "go_to", place: target.base });
+        return;
+      }
+    }
+    if (u < 0.34 && canWander(w, a)) {
+      const target = hereLm.length
         ? hereLm[
             Math.floor(
               hash(w.seed, a.id, Math.floor(w.time / 16), "lm-pick") *
@@ -1006,20 +1220,37 @@ function standIn(w: World, a: Animal) {
             ) % hereLm.length
           ]
         : undefined;
-    if (canWander(w, a)) {
-      if (applyAction(w, a, { action: "wander", ...(target ? { landmark: target.key } : {}) }).ok)
+      if (
+        applyAction(w, a, {
+          action: "wander",
+          ...(target ? { landmark: target.key } : {}),
+        }).ok
+      )
         return;
     }
+    if (u < 0.56) {
+      const scenic = dayPartPlaces(part(clockOf(w)));
+      const off = Math.floor(
+        hash(w.seed, a.id, Math.floor(w.time / 45), "scenic") * scenic.length,
+      );
+      for (let i = 0; i < scenic.length; i++) {
+        const pid = scenic[(off + i) % scenic.length];
+        if (pid !== a.here && canGo(w, a, pid) && goUse(w, a, pid)) return;
+      }
+    }
   }
+
   if (need === "Belly") {
     if (goUse(w, a, "leafy")) return;
     if (goUse(w, a, "hollow")) return;
   } else if (need === "Comfort") {
-    const fav: PlaceId =
-      hash(w.seed, a.id, Math.floor(w.time / 40), "comfort") < 0.5 ? "soak" : "cove";
-    if (goUse(w, a, fav)) return;
-    if (goUse(w, a, fav === "soak" ? "cove" : "soak")) return;
-    if (goUse(w, a, "hollow")) return;
+    const start = Math.floor(
+      hash(w.seed, a.id, Math.floor(w.time / 40), "comfort") * COMFORT_PLACES.length,
+    );
+    for (let i = 0; i < COMFORT_PLACES.length; i++) {
+      const pid = COMFORT_PLACES[(start + i) % COMFORT_PLACES.length];
+      if (goUse(w, a, pid)) return;
+    }
   } else if (need === "Social") {
     if (canWatch(w, a, a.here) && applyAction(w, a, { action: "watch" }).ok) return;
     const start = Math.floor(
@@ -1057,9 +1288,73 @@ function standIn(w: World, a: Animal) {
 }
 
 /** Called by the sim for the fox when idle or moving on its own plan. */
-export function foxDecide(w: World, a: Animal, dt: number) {
-  // carry on a flee or hunt that the generic danger code started
-  if (a.act === "Fleeing" || a.act === "Hunting" || a.act === "Fishing") {
+export function foxDecide(w: World, a: Animal, dt: number, near: Animal[] = []) {
+  if (a.act === "Eating") {
+    if (a.path.length) {
+      follow(a, dt);
+      a.next = w.time + 1;
+      return;
+    }
+    if (w.time < a.until) {
+      a.next = Math.max(w.time + 1, Math.min(a.until, w.time + 8));
+      return;
+    }
+    if (finishMeal(w, a)) {
+      gain(a, "Belly", 12);
+    }
+    a.act = "Resting";
+    a.doing = "";
+    a.speed = 0;
+    a.until = w.time;
+    a.next = w.time + 1;
+    return;
+  }
+  if (a.act === "Hunting") {
+    const prey =
+      near.find((b) => b.id === a.target && b.dead === undefined) ??
+      w.animals.find((b) => b.id === a.target && b.dead === undefined);
+    if (prey && dist(a, prey) < 1.8) {
+      a.turn++;
+      if (hash(w.seed, a.id, a.turn, prey.id) < 0.56 + a.bold * 0.24) {
+        claimKill(w, a, prey);
+        return;
+      }
+      prey.health = Math.max(1, prey.health - 10);
+      noteTextOnEscape(w, a, prey);
+      a.act = "Resting";
+      a.doing = "";
+      delete a.target;
+      a.path = [];
+      a.speed = 0;
+      a.until = w.time + 6;
+      a.next = w.time + 2;
+      return;
+    }
+    if (prey && w.time < a.until) {
+      if (
+        !a.path.length ||
+        (w.time % 3 === 0 && dist(a.path[a.path.length - 1], prey) > 2.2)
+      ) {
+        const chase = route({ x: a.x, z: a.z }, { x: prey.x, z: prey.z }, "land");
+        if (chase.length) a.path = chase;
+      }
+      if (a.path.length) {
+        follow(a, dt);
+        a.next = w.time + 1;
+        return;
+      }
+    }
+    a.act = "Resting";
+    a.doing = "";
+    delete a.target;
+    a.path = [];
+    a.speed = 0;
+    a.until = w.time;
+    a.next = w.time + 1;
+    return;
+  }
+  // carry on a flee or fishing run that the generic danger code started
+  if (a.act === "Fleeing" || a.act === "Fishing") {
     if (a.path.length) {
       follow(a, dt);
       a.next = w.time + 1;
@@ -1113,6 +1408,14 @@ export function foxDecide(w: World, a: Animal, dt: number) {
       arrive(w, a, plan);
       return;
     } else {
+      if (
+        plan.action === "sleep" &&
+        win &&
+        (a.here !== "hollow" || !!a.landmark || dist(a, places.hollow.at) > 0.85) &&
+        startWalk(w, a, "go_to", "hollow", "", "Heading inside Sunleaf Hollow")
+      ) {
+        return;
+      }
       if (w.time < plan.until) {
         a.next = Math.max(w.time + 1, Math.min(plan.until, w.time + 10));
         return;
@@ -1124,7 +1427,11 @@ export function foxDecide(w: World, a: Animal, dt: number) {
   // four short sleeps at half past
   const win = sleepTime(clockOf(w));
   if (win) {
-    if (a.here === "hollow" && !a.landmark) {
+    const hollowBed = places.hollow.at;
+    if (a.here === "hollow" && !a.landmark && dist(a, hollowBed) <= BED_RADIUS) {
+      a.x = hollowBed.x;
+      a.z = hollowBed.z;
+      a.angle = 0.25;
       a.plan = {
         action: "sleep",
         phase: "do",
@@ -1139,12 +1446,28 @@ export function foxDecide(w: World, a: Animal, dt: number) {
       settime(w, a, a.plan);
       return;
     }
-    if (applyAction(w, a, { action: "go_to", place: "hollow" }).ok) {
-      a.doing = "Walking home to Sunleaf Hollow";
+    if (
+      startWalk(
+        w,
+        a,
+        "go_to",
+        "hollow",
+        "",
+        a.here === "hollow" && !a.landmark
+          ? "Heading inside Sunleaf Hollow"
+          : "Walking home to Sunleaf Hollow",
+      )
+    ) {
       return;
     }
   }
-  standIn(w, a);
+  standIn(w, a, near);
+}
+
+function noteTextOnEscape(w: World, hunter: Animal, prey: Animal) {
+  hunter.thought = prey.name + " slipped away.";
+  hunter.thoughtAt = w.time;
+  line(w, hunter, hunter.name + " missed catching " + prey.name + ".", "event");
 }
 
 /** Whether an action is offered right now (used by status and tests). */

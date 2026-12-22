@@ -30,6 +30,7 @@ try {
     "Memories",
     "Family",
     "Wildlife",
+    "World pulse",
     "Region map",
     "About",
     "World clock",
@@ -43,6 +44,12 @@ try {
         : page.getByRole("dialog", { name });
     await dialog.waitFor();
     if (name === "Diary") await page.locator("article").first().waitFor();
+    if (name === "World pulse") {
+      await dialog.locator(".pulse-grid").waitFor();
+      const txt = (await dialog.textContent()) || "";
+      assert.ok(txt.includes("Living"));
+      assert.equal(/(groq|opencode|gpt-oss|gemini|mistral)/i.test(txt), false);
+    }
     if (name === "Wildlife") {
       await page.getByPlaceholder("Find an animal or species").fill("Elephant");
       await page.locator("details .row").first().click();
@@ -76,7 +83,7 @@ try {
 
   await button("Roadmap").click();
   const roadDialog = page.getByRole("dialog", { name: "Roadmap" });
-  await roadDialog.getByText("5 of 9 live").waitFor();
+  await roadDialog.getByText("5 of 8 live").waitFor();
   await page.keyboard.press("Escape");
   await roadDialog.waitFor({ state: "hidden" });
   const vRes = await page.request.get(base + "/api/village");
@@ -89,6 +96,9 @@ try {
   assert.equal((await almanacRes.json()).villagePlaces.length, 6);
   const docsHtml = await (await page.request.get(base + "/docs")).text();
   assert.ok(docsHtml.includes("Timberedge"));
+  assert.ok(docsHtml.includes("Hilltop Lookout"));
+  assert.equal(docsHtml.includes("Reed Marsh"), false);
+  assert.equal(docsHtml.includes("Fig Grove"), false);
   await button("Sound").click();
   await button("Mute").click();
   await button("Aerial view").click();

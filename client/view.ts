@@ -1,10 +1,11 @@
 import * as T from "three";
 import { Batch, PI } from "./art";
-import { altitude, drawAnimal } from "./animals";
+import { altitude, drawAnimal, drawCarcass } from "./animals";
 import { drawHuman, drawVillage } from "./villageView";
 import { forest, water } from "./forest";
 import { clamp, ground, hash, p, shore, dist, townCenter, villageCenter, type Point } from "../world/land";
 import { day, kinds, year } from "../world/species";
+import { places, type PlaceId } from "../world/places";
 import type { Snapshot, Visible, VisibleHuman } from "../world/sim";
 
 export type OverviewMarker = {
@@ -15,12 +16,33 @@ export type OverviewMarker = {
   y: number;
   visible: boolean;
 };
+export type ProjectedBubble = {
+  id: number;
+  name: string;
+  kind: string;
+  text: string;
+  x: number;
+  y: number;
+  drama?: "hunt" | "eat" | "alarm";
+};
+export type ProjectedPlace = {
+  id: PlaceId;
+  name: string;
+  x: number;
+  y: number;
+};
+export type WorldOverlay = {
+  bubbles: ProjectedBubble[];
+  places: ProjectedPlace[];
+  zoom: number;
+};
 
 export function mount(
   canvas: HTMLCanvasElement,
   select: (id: number) => void,
   release: () => void,
   onOverview?: (markers: OverviewMarker[] | null) => void,
+  onOverlay?: (overlay: WorldOverlay) => void,
 ) {
   const scene = new T.Scene(),
     camera = new T.PerspectiveCamera(45, 1, 0.04, 900);
@@ -389,9 +411,12 @@ void main(){
     mat.customProgramCacheKey = () => String(handled.size) + "-" + mat.uuid;
   });
   let ready = false,
-    received = 0;
+    received = 0,
+    lastOverlay = 0;
   const previous = new Map<number, Point>(),
     previousHumans = new Map<number, Point>();
+  const naturalPlaces = new Set<PlaceId>(["hollow", "leafy", "lookout", "soak", "cove"]);
+  const placeList = Object.values(places).filter((pl) => naturalPlaces.has(pl.id));
   function frame(ms: number) {
     requestAnimationFrame(frame);
     if (!snapshot || document.hidden) return;
@@ -615,6 +640,15 @@ void main(){
     if (snapshot.village)
       drawVillage(villageBatch, fx, snapshot.village, t, daylight);
     const screen = new T.Vector3();
+    const wantOverlay = !!onOverlay && ms - lastOverlay > 90;
+    const bubbles: (ProjectedBubble & { d: number })[] = [];
+    for (const c of snapshot.carcasses ?? [])
+      if (dist(look, c) < 42) {
+        const cy = ground(c.x, c.z);
+        drawCarcass(animals, c, cy);
+        if (c.ratio > 0.5)
+          shade.add("round", "#5b1e18", c.x, cy + 0.015, c.z, 0.34, 0.03, 0.34);
+      }
     for (const data of snapshot.animals) {
       const a = current.get(data.id)!,
         r = size(a),
@@ -657,6 +691,108 @@ void main(){
           0,
           a.angle,
         );
+      if (distance < 34) {
+        if (a.act === "Hunting" && a.moving) {
+          for (let k = 0; k < 2; k++) {
+            const age = (t * 2.5 + k * 0.5 + a.id) % 1;
+            fx.add(
+              "ball",
+              "#b99867",
+              a.x - Math.sin(a.angle) * (0.3 + age * 0.6),
+              y + 0.06 + age * 0.25,
+              a.z - Math.cos(a.angle) * (0.3 + age * 0.6),
+              0.08 * (1 - age * 0.6),
+              0.06 * (1 - age * 0.6),
+              0.08 * (1 - age * 0.6),
+            );
+          }
+        } else if (a.act === "Eating" && !a.moving) {
+          const hop = (t * 3 + a.id) % 1;
+          fx.add(
+            "ball",
+            "#9b3a2c",
+            a.x + Math.sin(a.angle) * 0.45 * r + Math.sin(t * 7) * 0.06,
+            y + 0.08 + Math.sin(hop * PI) * 0.16,
+            a.z + Math.cos(a.angle) * 0.45 * r + Math.cos(t * 6) * 0.06,
+            0.045,
+            0.045,
+            0.045,
+          );
+        } else if (
+          a.act === "Drinking" ||
+          a.act === "Bathing" ||
+          a.act === "Fishing"
+        ) {
+          const ring = (t * 1.4 + a.id) % 1;
+          fx.add(
+            "rod",
+            "#c9f5ff",
+            a.x + Math.sin(a.angle) * 0.35 * r,
+            Math.max(y, level) + 0.03,
+            a.z + Math.cos(a.angle) * 0.35 * r,
+            0.16 + ring * 0.55,
+            0.014,
+            0.16 + ring * 0.55,
+          );
+        }
+      }
+      if (
+        wantOverlay &&
+        distance < 36 &&
+        Math.abs(screen.x) < 0.92 &&
+        Math.abs(screen.y) < 0.88 &&
+        screen.z < 1 &&
+        !(follow && a.id === focus)
+      ) {
+        const recentThought =
+          a.thought &&
+          a.thoughtAt != null &&
+          snapshot.time - a.thoughtAt < 12
+            ? a.thought
+            : a.act === "Hunting"
+              ? "Stalking prey"
+              : a.act === "Eating"
+                ? a.doing || "Eating fresh catch"
+                : a.act === "Fleeing"
+                  ? "Danger! Fleeing"
+                  : a.act === "Calling"
+                    ? "Warning call!"
+                    : "";
+        if (recentThought) {
+          const headScreen = new T.Vector3(
+            a.x,
+            y + Math.max(0.7, r * 0.95) + 0.38,
+            a.z,
+          ).project(camera);
+          const bx = (headScreen.x + 1) * innerWidth * 0.5,
+            by = (1 - headScreen.y) * innerHeight * 0.5;
+          const inHudMargin =
+            by < 118 ||
+            by > innerHeight - 110 ||
+            bx < 95 ||
+            bx > innerWidth - 95 ||
+            (bx < 425 && by < 155);
+          if (!inHudMargin && headScreen.z < 1) {
+            bubbles.push({
+              id: a.id,
+              name: a.name,
+              kind: a.kind,
+              text: recentThought,
+              x: bx,
+              y: by,
+              drama:
+                a.act === "Hunting"
+                  ? "hunt"
+                  : a.act === "Eating"
+                    ? "eat"
+                    : a.act === "Fleeing" || a.act === "Calling"
+                      ? "alarm"
+                      : undefined,
+              d: distance,
+            });
+          }
+        }
+      }
       if (zoom > 24)
         fx.add(
           "ball",
@@ -710,16 +846,45 @@ void main(){
         );
     }
     for (const pt of snapshot.fruit)
-      if (dist(look, pt) < 28)
+      if (dist(look, pt) < 28) {
+        const y0 = ground(pt.x, pt.z);
+        fruit.add("round", "#fd7b27", pt.x, y0 + 0.11, pt.z, 0.11, 0.11, 0.11);
+        fruit.add("leaf", "#3e7834", pt.x - 0.08, y0 + 0.02, pt.z, 0.13, 0.22, 0.12, 0.65, 0.4, 0);
+        fruit.add("leaf", "#4c8a3d", pt.x + 0.08, y0 + 0.02, pt.z, 0.12, 0.2, 0.12, 0.65, -1.9, 0);
+      }
+    for (const bm of snapshot.bamboo ?? [])
+      if (dist(look, bm) < 34) {
+        const y0 = ground(bm.x, bm.z);
+        if (bm.tall) {
+          fruit.add("stem", "#6a9536", bm.x, y0 + 1.05, bm.z, 0.075, 2.2, 0.075, 0.04, bm.x);
+          fruit.add("leaf", "#8cb943", bm.x + 0.09, y0 + 1.9, bm.z, 0.18, 0.46, 0.14, 0.9, bm.z);
+        } else {
+          fruit.add("stem", "#7a7344", bm.x, y0 + 0.14, bm.z, 0.068, 0.3, 0.068);
+        }
+      }
+    for (const ch of snapshot.caches ?? [])
+      if (dist(look, ch) < 28)
         fruit.add(
           "round",
-          "#fd7b27",
-          pt.x,
-          ground(pt.x, pt.z) + 0.1,
-          pt.z,
-          0.11,
-          0.11,
-          0.11,
+          "#785233",
+          ch.x,
+          ground(ch.x, ch.z) + 0.07,
+          ch.z,
+          0.22,
+          0.12,
+          0.22,
+        );
+    for (const dp of snapshot.depleted ?? [])
+      if (dist(look, dp) < 28)
+        shade.add(
+          "round",
+          "#5a5230",
+          dp.x,
+          ground(dp.x, dp.z) + 0.018,
+          dp.z,
+          0.32,
+          0.025,
+          0.32,
         );
     for (let i = 0; i < 176 && zoom < 40; i++) {
       const x = look.x + ((hash(i, 2) * 32 - (look.x % 32) + 48) % 32) - 16,
@@ -841,6 +1006,43 @@ void main(){
         wasOverview = false;
         onOverview(null);
       }
+    }
+    if (wantOverlay) {
+      lastOverlay = ms;
+      const projectedPlaces: ProjectedPlace[] = [];
+      if (zoom > 6 && zoom < 68) {
+        for (const pl of placeList) {
+          const d = Math.hypot(pl.at.x - camera.position.x, pl.at.z - camera.position.z);
+          if (d > 95 && zoom < 45) continue;
+          const v = new T.Vector3(
+            pl.at.x,
+            Math.max(level, ground(pl.at.x, pl.at.z)) + 1.4,
+            pl.at.z,
+          ).project(camera);
+          const sx = (v.x + 1) * innerWidth * 0.5,
+            sy = (1 - v.y) * innerHeight * 0.5;
+          const inHudMargin =
+            sy < 115 ||
+            sy > innerHeight - 108 ||
+            sx < 95 ||
+            sx > innerWidth - 95 ||
+            (sx < 425 && sy < 155);
+          if (v.z < 1 && !inHudMargin) {
+            projectedPlaces.push({
+              id: pl.id,
+              name: pl.name,
+              x: sx,
+              y: sy,
+            });
+          }
+        }
+      }
+      bubbles.sort((u, v) => u.d - v.d);
+      onOverlay!({
+        bubbles: bubbles.slice(0, 4).map(({ d: _d, ...b }) => b),
+        places: projectedPlaces.slice(0, 6),
+        zoom,
+      });
     }
     slow = dt > 0.06 ? slow + 1 : Math.max(0, slow - 1);
     if (slow > 7 && !compact) {

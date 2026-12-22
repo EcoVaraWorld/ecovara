@@ -459,6 +459,255 @@ progress::-webkit-progress-value {
   background: #b9da8a;
   border-radius: 4px;
 }
+.pulse-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+  margin-bottom: 16px;
+}
+.pulse-card {
+  background: #ffffff12;
+  border: 1px solid #ffffff1c;
+  border-radius: 12px;
+  padding: 9px 10px;
+}
+.pulse-card span {
+  display: block;
+  font-size: 11px;
+  color: #aec5b6;
+}
+.pulse-card strong {
+  display: block;
+  margin-top: 2px;
+  font-size: 18px;
+  color: #fff7df;
+}
+.pulse-ai {
+  background: #ffffff0e;
+  border: 1px solid #ffffff1c;
+  border-radius: 12px;
+  padding: 10px 12px;
+  margin-bottom: 14px;
+}
+.pulse-ai-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.pulse-ai-head strong {
+  color: #fff7df;
+  font-size: 13px;
+}
+.pulse-ai-head small {
+  color: #b9da8a;
+  font-size: 11px;
+}
+.pulse-ai .muted {
+  margin: 5px 0 0;
+  font-size: 12px;
+  line-height: 1.4;
+}
+.pulse-ai-list {
+  margin-top: 8px;
+  border-top: 1px solid #ffffff18;
+  padding-top: 6px;
+}
+.pulse-ai-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  width: 100%;
+  text-align: left;
+  gap: 8px;
+  font-size: 12px;
+  padding: 4px 0;
+}
+.pulse-ai-row:not(:disabled):hover {
+  color: #ffe49e;
+}
+.pulse-ai-row:disabled {
+  cursor: default;
+  opacity: 0.78;
+}
+.pulse-chronicle {
+  background: #ffffff0e;
+  border: 1px solid #ffffff1c;
+  border-radius: 12px;
+  padding: 10px 12px;
+  margin-bottom: 14px;
+}
+.chronicle-chart {
+  width: 100%;
+  height: 46px;
+  display: block;
+  margin-top: 8px;
+}
+.chronicle-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: 6px;
+}
+.chronicle-notes small {
+  color: #aec5b6;
+  font-size: 11px;
+  line-height: 1.3;
+}
+.live-toast {
+  position: fixed;
+  top: 86px;
+  left: 31px;
+  max-width: min(370px, calc(100vw - 64px));
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 13px;
+  font-size: 12px;
+  color: #fcf8e9;
+  border-radius: 20px;
+  z-index: 2;
+}
+.live-toast-go {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  text-align: left;
+  line-height: 1.35;
+}
+.live-dot {
+  width: 7px;
+  height: 7px;
+  margin-top: 4px;
+  border-radius: 50%;
+  background: #87e09f;
+  box-shadow: 0 0 8px #87e09f;
+  flex-shrink: 0;
+}
+.live-toast-go b {
+  color: #f7d795;
+  font-weight: 600;
+}
+.live-toast-x {
+  opacity: 0.75;
+  flex-shrink: 0;
+}
+.live-toast-x:hover {
+  opacity: 1;
+}
+.world-overlay {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 1;
+}
+.world-place {
+  position: absolute;
+  transform: translate(-50%, -100%);
+  pointer-events: auto;
+  padding: 3px 9px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: #f6eed4cc;
+  background: #0d221c88;
+  border: 1px solid #ffffff22;
+  border-radius: 999px;
+  backdrop-filter: blur(8px);
+  white-space: nowrap;
+  text-shadow: 0 1px 4px #0009;
+  transition: color 0.15s, background 0.15s;
+}
+.world-place:hover {
+  color: #fff;
+  background: #173a30cc;
+}
+.world-bubble {
+  position: absolute;
+  transform: translate(-50%, -100%);
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-width: 215px;
+  padding: 7px 11px;
+  border-radius: 14px;
+  text-align: left;
+  font-size: 12px;
+  line-height: 1.3;
+  color: #fcf8e9;
+  box-shadow:
+    inset 0 0 0 1px #ffffff2a,
+    0 6px 18px #05161055;
+  transition: transform 0.12s;
+}
+.world-bubble:hover {
+  transform: translate(-50%, -105%);
+}
+.world-bubble small {
+  font-size: 10px;
+  color: #b8ceb9;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+.world-bubble.is-hunt {
+  box-shadow:
+    inset 0 0 0 1px #f6b65e70,
+    0 6px 18px #1f110355;
+}
+.world-bubble.is-eat {
+  box-shadow:
+    inset 0 0 0 1px #e78d6e75,
+    0 6px 18px #1f0a0655;
+}
+.world-bubble.is-alarm {
+  box-shadow:
+    inset 0 0 0 1px #ff7e7488,
+    0 6px 18px #26060666;
+}
+.camera.shifted {
+  right: 416px;
+}
+.pulse-ai-row b {
+  color: #f7d795;
+  font-weight: 600;
+}
+.pulse-ai-row small {
+  color: #aec5b6;
+  text-transform: uppercase;
+  font-size: 10px;
+}
+.pulse-feed {
+  margin-bottom: 16px;
+}
+.pulse-item {
+  align-items: flex-start;
+  line-height: 1.4;
+}
+.pulse-item:disabled {
+  opacity: 0.72;
+  cursor: default;
+}
+.pulse-meta {
+  font-size: 12px;
+  color: #aec5b6;
+  margin-bottom: 2px;
+}
+.pulse-meta b {
+  color: #f7d795;
+  font-weight: 600;
+}
+.pulse-delta {
+  font-weight: 600;
+  margin-left: 4px;
+}
+.pulse-delta.up {
+  color: #b9da8a;
+}
+.pulse-delta.down {
+  color: #f39b87;
+}
 .map {
   border-radius: 15px;
   width: 100%;
@@ -768,7 +1017,7 @@ aside.roadmap section {
 .ring:focus-visible [role="tooltip"] {
   display: block;
 }
-@media (max-width: 810px) {
+@media (max-width: 920px) {
   .brand {
     font-size: 25px;
     left: 16px;
@@ -778,13 +1027,16 @@ aside.roadmap section {
   .brand svg {
     width: 28px;
   }
-  .clock,
-  .tools {
-    top: 15px;
+  .clock {
+    top: 66px;
   }
   .tools {
+    top: 15px;
     right: 13px;
     gap: 6px;
+  }
+  .daypart {
+    top: 112px;
   }
   .btn {
     height: 40px;
@@ -808,6 +1060,12 @@ aside.roadmap section {
     right: 15px;
     bottom: 96px;
   }
+  .camera.shifted {
+    right: 15px;
+  }
+  .live-toast {
+    display: none;
+  }
   .social {
     right: 15px;
     bottom: 20px;
@@ -828,9 +1086,6 @@ aside.roadmap section {
     right: 4.5vw;
     top: 74px;
     bottom: 92px;
-  }
-  .daypart {
-    top: 64px;
   }
   .letterbox {
     top: 66px;
@@ -868,13 +1123,26 @@ aside.roadmap section {
     left: 0;
     transform: none;
   }
+  .tools {
+    right: 10px;
+    gap: 4px;
+  }
   .tools .btn {
-    width: 37px;
-    height: 37px;
-    min-width: 37px;
+    width: 31px;
+    height: 31px;
+    min-width: 31px;
+  }
+  .tools .btn svg {
+    width: 16px;
+    height: 16px;
   }
   .brand {
-    font-size: 26px;
+    font-size: 21px;
+    left: 12px;
+    gap: 4px;
+  }
+  .brand svg {
+    width: 22px;
   }
   .caption {
     font-size: 14px;
@@ -931,5 +1199,8 @@ aside.roadmap section {
     left: 14px;
     bottom: 164px;
     font-size: 12px;
+  }
+  .world-place {
+    display: none;
   }
 }
