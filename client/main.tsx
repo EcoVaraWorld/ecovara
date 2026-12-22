@@ -909,6 +909,14 @@ function Details({
             </p>
             <p>
               Inspired by{" "}
+              <a href="https://pinos.world/" target="_blank" rel="noreferrer">
+                Pino
+              </a>{" "}
+              by{" "}
+              <a href="https://x.com/3eyes_iii" target="_blank" rel="noreferrer">
+                @3eyes_iii
+              </a>{" "}
+              and{" "}
               <a href="https://pikku.world/" target="_blank" rel="noreferrer">
                 Pikku
               </a>{" "}
