@@ -277,6 +277,7 @@ export function drawVillage(
   daylight: number,
   season = 0,
   selectedBuildingId?: string | null,
+  humans: VisibleHuman[] = [],
 ) {
   const nightGlow = daylight < 0.55 || season === 3;
   const braziers = hasInvention(village, "hearth-braziers");
@@ -489,7 +490,13 @@ export function drawVillage(
         b.add("stem", timberDark, sx, 1.02, sz, 0.1, 1.65, 0.1);
     b.add("cone", thatchLight, 0, 2.58, 0, 2.55, 1.62, 2.55, 0, PI / 4);
     b.add("box", timberDark, 0, 0.85, 1.24, 0.66, 1.25, 0.08);
-    if (nightGlow || braziers) {
+    const occupied = humans.some(
+      (h) =>
+        !h.moving &&
+        (h.act === "Sheltering" || h.act === "Sleeping") &&
+        Math.hypot(h.x - bld.at.x, h.z - bld.at.z) <= 1.65,
+    );
+    if (nightGlow || braziers || occupied) {
       fx.add("box", "#ffc15a", 0.85, 1.12, 1.24, 0.36, 0.34, 0.06);
       fx.add("box", "#ffc15a", -0.85, 1.12, 1.24, 0.36, 0.34, 0.06);
       if (braziers) {

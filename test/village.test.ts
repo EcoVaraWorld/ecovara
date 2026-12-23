@@ -410,25 +410,52 @@ test("4-hour seasons, woodland trees in Town area, rain shelter rules, seasonal 
     "Pre-Town woodland stands thick with trees before conversion",
   );
 
-  // 2. In rain, villagers refuse outdoor work and shelter at home inside village OR under a tree outside
+  // 2. In rain/storm, villagers refuse outdoor work, cancel active outdoor walks/benches without freezing, and shelter inside hut (<1.4m) or under tree outside
   const rw = create("ecovara", 14 * 3600);
-  rw.weather = 3; // Rain
+  rw.weather = 4; // Storm
   const outsideHunter = rw.humans.find((h) => h.role === "hunter")!;
   const villageWorker = rw.humans.find((h) => h.role === "woodcutter")!;
+  const benchWalker = rw.humans.find((h) => h.role === "builder")!;
   Object.assign(outsideHunter, { x: 25, z: 25, path: [], plan: null, carrying: null, cool: {}, recent: [], next: rw.time, until: rw.time });
   Object.assign(villageWorker, { x: 82, z: 32, path: [], plan: null, carrying: null, cool: {}, recent: [], next: rw.time, until: rw.time });
+  Object.assign(benchWalker, {
+    x: 82,
+    z: 34,
+    path: [p(84, 34)],
+    plan: { action: "socialize", phase: "walk", until: rw.time + 99999 },
+    carrying: null,
+    cool: {},
+    recent: [],
+    act: "Exploring",
+    next: rw.time,
+    until: rw.time + 99999,
+  });
   const refused = applyHumanAction(rw, villageWorker, { action: "gather", kind: "wood" });
   assert.equal(refused.ok, false);
-  rw.humans = [outsideHunter, villageWorker];
-  for (let i = 0; i < 20; i++) {
-    rw.weather = 3;
+  rw.humans = [outsideHunter, villageWorker, benchWalker];
+  for (let i = 0; i < 45; i++) {
+    rw.weather = 4;
     rw.time++;
-    humanDecide(rw, outsideHunter, 1, [], rw.humans, () => {});
-    humanDecide(rw, villageWorker, 1, [], rw.humans, () => {});
+    for (const hm of rw.humans) {
+      if (hm.path.length || hm.next <= rw.time) {
+        humanDecide(rw, hm, 1, [], rw.humans, () => {});
+      }
+    }
   }
   assert.equal(outsideHunter.act, "Sheltering", "Outside villager seeks shelter under a tree in rain");
   assert.match(outsideHunter.doing, /tree|home/i);
-  assert.equal(villageWorker.act, "Sheltering", "Village worker shelters indoors in rain");
+  assert.equal(villageWorker.act, "Sheltering", "Village worker shelters indoors in storm");
+  assert.equal(benchWalker.act, "Sheltering", "Outdoor walk canceled immediately when storm hits without 99999s freeze");
+  const hut1 = buildingById(rw.village, "hut-1")!;
+  assert.ok(dist(villageWorker, hut1.at) < 1.4, "Sheltering villager stands safely inside hut walls, not outside");
+  assert.ok(dist(benchWalker, hut1.at) < 1.4, "Walk-canceled villager reaches inside hut walls cleanly");
+
+  // Orphaned walk timer heals on hydrate() without resetting village
+  const stuckSave = create("ecovara", 0);
+  stuckSave.humans[0]!.plan = null;
+  stuckSave.humans[0]!.until = stuckSave.time + 99999;
+  const healed = hydrate(stuckSave);
+  assert.ok(healed.humans[0]!.until <= healed.time, "hydrate clears orphaned walk freeze timers");
 
   // 3. Seasonal availability triggers inventions & boosts capacity
   const iw = create("ecovara", 5 * 3600); // Rainy season (hour 5)

@@ -1930,6 +1930,8 @@ export function hydrate(w: World) {
         h.cool = {};
         h.act = "Resting";
         h.doing = "Settling in Timberedge";
+        h.until = w.time;
+        h.next = w.time;
       }
     }
   }
@@ -1951,6 +1953,11 @@ export function hydrate(w: World) {
     if (!Array.isArray(h.path)) h.path = [];
     if (h.plan === undefined) h.plan = null;
     if (h.carrying === undefined) h.carrying = null;
+    // Unblock any villager left with an orphaned walk timer (e.g. 99999s) from earlier builds
+    if (!h.plan && h.act !== "Sleeping" && h.until > w.time + 300) {
+      h.until = w.time;
+      h.next = w.time;
+    }
   }
   w.version = 3;
   return w;

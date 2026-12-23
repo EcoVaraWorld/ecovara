@@ -680,7 +680,7 @@ void main(){
     buildingHits.length = 0;
     const screen = new T.Vector3();
     if (snapshot.village) {
-      drawVillage(villageBatch, fx, snapshot.village, t, daylight, snapshot.season, selectedBuildingId);
+      drawVillage(villageBatch, fx, snapshot.village, t, daylight, snapshot.season, selectedBuildingId, snapshot.humans ?? []);
       for (const bld of snapshot.village.buildings) {
         const by = ground(bld.at.x, bld.at.z);
         const distance = screen.set(bld.at.x, by + 1.1, bld.at.z).distanceTo(camera.position);
@@ -887,8 +887,19 @@ void main(){
         r: clamp((innerHeight * 1.15 * 0.74) / distance, 14, 154),
         d: distance,
       });
-      drawHuman(humans, h, y, t, snapshot.time, distance < 19);
-      shade.add("round", "#202817", h.x, y + 0.017, h.z, 0.36, 0.05, 0.42, 0, h.angle);
+      const tuckedIndoors =
+        !h.moving &&
+        (h.act === "Sheltering" || h.act === "Sleeping") &&
+        (snapshot.village?.buildings ?? []).some(
+          (bld) =>
+            bld.built &&
+            (bld.kind === "hut" || bld.kind === "granary" || bld.kind === "smokehouse") &&
+            Math.hypot(h.x - bld.at.x, h.z - bld.at.z) <= 1.65,
+        );
+      if (!tuckedIndoors) {
+        drawHuman(humans, h, y, t, snapshot.time, distance < 19);
+        shade.add("round", "#202817", h.x, y + 0.017, h.z, 0.36, 0.05, 0.42, 0, h.angle);
+      }
       if (distance < 34) {
         if ((h.act === "Chopping" || h.act === "Building" || h.act === "Quarrying") && !h.moving) {
           const swingBeat = Math.max(0, Math.sin(t * 7 + h.id));

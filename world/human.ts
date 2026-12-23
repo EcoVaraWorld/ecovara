@@ -1198,14 +1198,20 @@ export function humanDecide(
     humanNote(w, h, `${h.name} chased a ${raider.kind.toLowerCase()} out of Edge Gardens.`);
   }
 
-  // Continue in-progress plan
+  // Continue in-progress plan (interrupt outdoor activity immediately when heavy rain or storm starts)
   const raining = w.weather === 3 || w.weather === 4;
   if (h.plan) {
-    if (raining && (h.plan.action === "gather" || h.plan.action === "build")) {
+    if (
+      raining &&
+      !["sleep", "shelter", "eat", "drink", "heal", "store"].includes(h.plan.action)
+    ) {
       h.plan = null;
       h.path = [];
       h.act = "Resting";
       h.doing = "";
+      h.speed = 0;
+      h.until = w.time;
+      h.next = w.time;
     }
   }
   if (h.plan) {
@@ -1218,6 +1224,9 @@ export function humanDecide(
           h.path = [];
           h.act = "Resting";
           h.doing = "";
+          h.speed = 0;
+          h.until = w.time;
+          h.next = w.time;
         } else if (dist(h, prey) < 2.4) {
           h.path = [];
           completeHumanPlan(w, h, plan, nearAnimals, killAnimal);
@@ -1318,6 +1327,12 @@ export function humanDecide(
     h.next = w.time + 1;
     return;
   }
+  if (!h.plan && h.act !== "Sleeping" && h.until > w.time + 1800) {
+    h.until = w.time;
+  }
+  if (raining && !h.carrying && !h.plan && h.act === "Resting" && w.time < h.until) {
+    h.until = w.time;
+  }
   if (w.time < h.until) {
     h.next = Math.min(w.time + 8, h.until);
     return;
@@ -1355,7 +1370,8 @@ export function humanDecide(
         builtHuts(v)[0];
       const homeSpot = shelterBld?.at ?? hutPoint(v, h.homeHut);
       const label = shelterBld ? shelterBld.name : "Hearth Shelter";
-      if (dist(h, homeSpot) > 2.4) {
+      const reachDist = shelterBld?.kind === "workshop" ? 1.3 : 0.95;
+      if (dist(h, homeSpot) > reachDist) {
         if (startHumanWalk(w, h, "shelter", homeSpot, "Sheltering", `Seeking rain shelter at ${label}`, { text: `Sheltering from rain at ${label}` })) return;
       } else {
         startHumanDo(w, h, "shelter", 75, "Sheltering", `Sheltering from rain at ${label}`, { text: `Sheltering from rain at ${label}` });
@@ -1560,8 +1576,10 @@ export function humanSettle(w: World) {
         if (h.act === "Quarrying" && dist(h, n.at) < 2.4) facePoint(h, n.at);
       }
     }
+    const indoors = h.act === "Sleeping" || h.act === "Sheltering";
     for (const b of w.village.buildings) {
       if (b.kind === "hearth") continue;
+      if (b.built && indoors) continue;
       const bd = dist(h, b.at);
       if (bd < 1.75 && !h.path.length) {
         const ang = bd < 1e-4 ? ((h.id % 6) * Math.PI) / 3 : Math.atan2(h.z - b.at.z, h.x - b.at.x);
@@ -1580,9 +1598,14 @@ export function humanSettle(w: World) {
       const a = bodies[i],
         b = bodies[j],
         d = dist(a, b);
-      if (d >= 0.9) continue;
+      const minGap =
+        (a.act === "Sheltering" || a.act === "Sleeping") &&
+        (b.act === "Sheltering" || b.act === "Sleeping")
+          ? 0.25
+          : 0.9;
+      if (d >= minGap) continue;
       const ang = d < 1e-6 ? ((a.id * 2.1 + b.id) % (Math.PI * 2)) : Math.atan2(b.z - a.z, b.x - a.x);
-      const push = (0.9 - d) * 0.5;
+      const push = (minGap - d) * 0.5;
       const dx = Math.cos(ang) * push,
         dz = Math.sin(ang) * push;
       if (allowed(p(a.x - dx, a.z - dz), "land")) {
