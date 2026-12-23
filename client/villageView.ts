@@ -542,27 +542,29 @@ export function drawVillage(
           b.add("stem", timberDark, 0, trunkH * 0.5, 0, 0.14, trunkH, 0.14);
           const sway = Math.sin(t * 1.6 + node.at.x) * 0.03;
           const bushR = 0.42 + 0.46 * ratio;
+          const cy = trunkH + bushR * 0.45;
+          const rOut = bushR * 0.62;
           const leafC = node.amount >= node.max ? "#3f8737" : cropInfo.sproutColor;
-          b.add("round", leafC, sway, trunkH + bushR * 0.45, 0, bushR * 1.2, bushR * 0.92, bushR * 1.15);
+          b.add("round", leafC, sway, cy, 0, bushR * 1.2, bushR * 0.92, bushR * 1.15);
           b.add("ball", "#579e43", -0.22 + sway, trunkH + bushR * 0.72, 0.16, bushR * 0.72, bushR * 0.65, bushR * 0.72);
           if (node.amount >= 2 && node.amount < 4) {
-            for (const [bx, by, bz] of [[-0.25, 0.38, 0.28], [0.28, 0.46, -0.2], [0.05, 0.62, 0.24]]) {
-              b.add("ball", "#fff1de", bx + sway, trunkH + by * ratio, bz, 0.07, 0.07, 0.07);
+            for (const [bx, by, bz] of [[-rOut * 0.85, cy + 0.08, rOut * 0.55], [rOut * 0.85, cy + 0.12, -rOut * 0.45], [0, cy + bushR * 0.3, rOut * 0.82]]) {
+              b.add("ball", "#fff1de", bx + sway, by, bz, 0.1, 0.1, 0.1);
             }
           }
           if (node.amount >= 3) {
-            const fruits = node.amount >= node.max ? 6 : 3;
+            const fruits = node.amount >= node.max ? 6 : node.amount >= 4 ? 5 : 3;
             const spots: [number, number, number][] = [
-              [-0.36, 0.25, 0.34],
-              [0.34, 0.35, 0.28],
-              [0.02, 0.58, 0.38],
-              [-0.28, 0.52, -0.32],
-              [0.3, 0.22, -0.34],
-              [-0.08, 0.18, 0.44],
+              [-rOut, cy - bushR * 0.08, rOut * 0.48],
+              [rOut, cy + bushR * 0.05, rOut * 0.46],
+              [0, cy + bushR * 0.14, rOut * 0.96],
+              [-rOut * 0.74, cy + bushR * 0.12, -rOut * 0.72],
+              [rOut * 0.74, cy - bushR * 0.06, -rOut * 0.72],
+              [0, cy - bushR * 0.12, -rOut * 0.96],
             ];
             for (let f = 0; f < fruits; f++) {
               const [fxp, fyp, fzp] = spots[f]!;
-              b.add("ball", cropInfo.fruitColor, fxp + sway, trunkH + fyp * ratio, fzp, 0.11, 0.11, 0.11);
+              b.add("ball", cropInfo.fruitColor, fxp + sway, fyp, fzp, 0.16, 0.16, 0.16);
             }
           }
         }

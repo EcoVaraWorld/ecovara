@@ -1699,10 +1699,11 @@ export function humanSettle(w: World) {
           if (h.act === "Quarrying" && dist(h, n.at) < 2.4) facePoint(h, n.at);
         } else if (n.kind === "crops") {
           const td = dist(h, n.at);
-          if (td < 0.92) {
+          const minPlotD = h.act === "Tending" ? 0.92 : 1.18;
+          if (td < minPlotD) {
             const ang = td < 1e-4 ? (h.id % 6) + 0.5 : Math.atan2(h.z - n.at.z, h.x - n.at.x);
-            const nx = n.at.x + Math.cos(ang) * 1.06,
-              nz = n.at.z + Math.sin(ang) * 1.06;
+            const nx = n.at.x + Math.cos(ang) * (minPlotD + 0.1),
+              nz = n.at.z + Math.sin(ang) * (minPlotD + 0.1);
             if (allowed(p(nx, nz), "land")) {
               h.x = nx;
               h.z = nz;
