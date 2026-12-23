@@ -293,7 +293,7 @@ export function drawVillage(
   // Render village buildings (every non-hearth building rises step-by-step until built)
   for (const bld of village.buildings) {
     const y = ground(bld.at.x, bld.at.z);
-    b.parent = transform(bld.at.x, y, bld.at.z, 0, bld.angle, 0, 1);
+    fx.parent = b.parent = transform(bld.at.x, y, bld.at.z, 0, bld.angle, 0, 1);
 
     if (selectedBuildingId && bld.id === selectedBuildingId) {
       const ringScale = 1 + 0.04 * Math.sin(t * 4);
@@ -346,7 +346,7 @@ export function drawVillage(
       b.add("box", thatchDark, 2.8, 1.88, -1.6, 0.94, 0.1, 0.24, 0, -0.35);
 
       // Animated fire & rising smoke puffs
-      b.parent = transform(bld.at.x, y, bld.at.z, 0, 0, 0, 1);
+      fx.parent = b.parent = transform(bld.at.x, y, bld.at.z, 0, 0, 0, 1);
       const flicker = 1 + 0.22 * Math.sin(t * 9.5);
       fx.add("cone", "#ff6d1f", 0, 0.42, 0, 0.34, 0.6 * flicker, 0.34);
       fx.add("cone", "#ffcf52", 0.04, 0.36, -0.03, 0.22, 0.42 * flicker, 0.22);
@@ -427,7 +427,7 @@ export function drawVillage(
       b.add("cone", thatchDark, 0, 2.25, 0, 1.95, 1.2, 1.95, 0, PI / 4);
       b.add("stem", stoneColor, 0.65, 2.2, -0.5, 0.22, 1.35, 0.22);
       b.add("box", timberMid, 0, 0.82, 1.0, 0.62, 1.15, 0.08);
-      b.parent = transform(bld.at.x, y, bld.at.z, 0, 0, 0, 1);
+      fx.parent = b.parent = transform(bld.at.x, y, bld.at.z, 0, 0, 0, 1);
       for (let i = 0; i < 3; i++) {
         const life = (t * 0.28 + i * 0.33) % 1;
         const s = 0.14 + life * 0.24;
@@ -507,6 +507,7 @@ export function drawVillage(
       b.add("box", "#5c4a3c", -0.85, 1.12, 1.24, 0.36, 0.34, 0.06);
     }
   }
+  fx.parent = transform(0, 0, 0);
 
   // Split-rail garden fence around Edge Gardens
   const gx = villagePlaces.garden.at.x,

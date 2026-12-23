@@ -1538,42 +1538,44 @@ export function humanSettle(w: World) {
   const bodies = w.humans.filter(liveHuman);
   const fire = villagePlaces.square.at;
   for (const h of bodies) {
-    const fd = dist(h, fire);
-    if (fd < 1.85) {
-      const ang = fd < 1e-4 ? ((h.id % 4) * Math.PI) / 2 + 0.45 : Math.atan2(h.z - fire.z, h.x - fire.x);
-      const nx = fire.x + Math.cos(ang) * 2.1,
-        nz = fire.z + Math.sin(ang) * 2.1;
-      if (allowed(p(nx, nz), "land")) {
-        h.x = nx;
-        h.z = nz;
+    if (!h.path.length) {
+      const fd = dist(h, fire);
+      if (fd < 1.85) {
+        const ang = fd < 1e-4 ? ((h.id % 4) * Math.PI) / 2 + 0.45 : Math.atan2(h.z - fire.z, h.x - fire.x);
+        const nx = fire.x + Math.cos(ang) * 2.1,
+          nz = fire.z + Math.sin(ang) * 2.1;
+        if (allowed(p(nx, nz), "land")) {
+          h.x = nx;
+          h.z = nz;
+        }
       }
-    }
-    for (const n of w.village.nodes) {
-      if (n.kind === "wood" && n.amount > 0) {
-        const minD = n.amount >= 4 ? 0.95 : 0.72;
-        const td = dist(h, n.at);
-        if (td < minD) {
-          const ang = td < 1e-4 ? (h.id % 6) + 0.5 : Math.atan2(h.z - n.at.z, h.x - n.at.x);
-          const nx = n.at.x + Math.cos(ang) * (minD + 0.12),
-            nz = n.at.z + Math.sin(ang) * (minD + 0.12);
-          if (allowed(p(nx, nz), "land")) {
-            h.x = nx;
-            h.z = nz;
+      for (const n of w.village.nodes) {
+        if (n.kind === "wood" && n.amount > 0) {
+          const minD = n.amount >= 4 ? 0.95 : 0.72;
+          const td = dist(h, n.at);
+          if (td < minD) {
+            const ang = td < 1e-4 ? (h.id % 6) + 0.5 : Math.atan2(h.z - n.at.z, h.x - n.at.x);
+            const nx = n.at.x + Math.cos(ang) * (minD + 0.12),
+              nz = n.at.z + Math.sin(ang) * (minD + 0.12);
+            if (allowed(p(nx, nz), "land")) {
+              h.x = nx;
+              h.z = nz;
+            }
           }
-        }
-        if (h.act === "Chopping" && dist(h, n.at) < 2.2) facePoint(h, n.at);
-      } else if (n.kind === "stone" && n.amount > 0) {
-        const td = dist(h, n.at);
-        if (td < 1.1) {
-          const ang = td < 1e-4 ? (h.id % 6) + 0.5 : Math.atan2(h.z - n.at.z, h.x - n.at.x);
-          const nx = n.at.x + Math.cos(ang) * 1.24,
-            nz = n.at.z + Math.sin(ang) * 1.24;
-          if (allowed(p(nx, nz), "land")) {
-            h.x = nx;
-            h.z = nz;
+          if (h.act === "Chopping" && dist(h, n.at) < 2.2) facePoint(h, n.at);
+        } else if (n.kind === "stone" && n.amount > 0) {
+          const td = dist(h, n.at);
+          if (td < 1.1) {
+            const ang = td < 1e-4 ? (h.id % 6) + 0.5 : Math.atan2(h.z - n.at.z, h.x - n.at.x);
+            const nx = n.at.x + Math.cos(ang) * 1.24,
+              nz = n.at.z + Math.sin(ang) * 1.24;
+            if (allowed(p(nx, nz), "land")) {
+              h.x = nx;
+              h.z = nz;
+            }
           }
+          if (h.act === "Quarrying" && dist(h, n.at) < 2.4) facePoint(h, n.at);
         }
-        if (h.act === "Quarrying" && dist(h, n.at) < 2.4) facePoint(h, n.at);
       }
     }
     const indoors = h.act === "Sleeping" || h.act === "Sheltering";

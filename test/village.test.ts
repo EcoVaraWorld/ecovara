@@ -450,6 +450,25 @@ test("4-hour seasons, woodland trees in Town area, rain shelter rules, seasonal 
   assert.ok(dist(villageWorker, hut1.at) < 1.4, "Sheltering villager stands safely inside hut walls, not outside");
   assert.ok(dist(benchWalker, hut1.at) < 1.4, "Walk-canceled villager reaches inside hut walls cleanly");
 
+  // Walking past a stone node with carried stone never treadmills backwards
+  const carrier = rw.humans[0]!;
+  Object.assign(carrier, {
+    x: 61.76,
+    z: 47,
+    carrying: { kind: "stone", amount: 3 },
+    plan: null,
+    path: [],
+    cool: {},
+    recent: [],
+    next: rw.time,
+    until: rw.time,
+  });
+  rw.humans = [carrier];
+  const stRes = applyHumanAction(rw, carrier, { action: "store" });
+  assert.equal(stRes.ok, true);
+  for (let i = 0; i < 40 && carrier.carrying; i++) tick(rw);
+  assert.equal(carrier.carrying, null, "Carrier walks cleanly past stone nodes to store cargo at Timber Yard");
+
   // Orphaned walk timer heals on hydrate() without resetting village
   const stuckSave = create("ecovara", 0);
   stuckSave.humans[0]!.plan = null;
