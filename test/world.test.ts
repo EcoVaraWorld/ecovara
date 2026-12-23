@@ -11,6 +11,7 @@ import {
   note,
 } from "../world/sim";
 import { kinds, names, day, year } from "../world/species";
+import { HOUR } from "../world/cycle";
 import { allowed, p, route, ground, dist, shore } from "../world/land";
 import { Store } from "../storage";
 import { check, Voice } from "../mind";
@@ -18,8 +19,8 @@ function steps(w: ReturnType<typeof create>, n: number) {
   while (n-- > 0) tick(w);
 }
 test("matching seeds reproduce the full history, including after a save and resume", () => {
-  const w = create("ecovara", 18 * 3600),
-    b = create("ecovara", 18 * 3600);
+  const w = create("ecovara", 18 * HOUR),
+    b = create("ecovara", 18 * HOUR);
   assert.equal(new Set(w.animals.map((a) => a.kind)).size, names.length);
   assert.ok(w.animals.length >= 150 && w.animals.length <= 250);
   for (const a of w.animals) assert.ok(allowed(a, kinds[a.kind].mode));
@@ -44,7 +45,7 @@ test("land and swimming paths respect coastlines and the waterfall", () => {
   assert.ok(ground(-10, -17) > ground(-10, -13) + 5);
 });
 test("needs drive drinking, feeding and sleep and are clamped", () => {
-  const w = create("ecovara", 12 * 3600),
+  const w = create("ecovara", 12 * HOUR),
     a = w.animals[0];
   w.animals = [a];
   a.water = 5;
@@ -59,7 +60,7 @@ test("needs drive drinking, feeding and sleep and are clamped", () => {
     assert.ok(n >= 0 && n <= 100);
 });
 test("a predator triggers escape before routine activity", () => {
-  const w = create("ecovara", 16 * 3600),
+  const w = create("ecovara", 16 * HOUR),
     a = w.animals[0],
     t = w.animals.find((a) => a.kind === "Tiger")!;
   w.animals = [a, t];
@@ -71,7 +72,7 @@ test("a predator triggers escape before routine activity", () => {
   assert.ok(dist(a, t) > 3);
 });
 test("overlapping bodies glide apart and stay on allowed ground", () => {
-  const w = create("ecovara", 9 * 3600),
+  const w = create("ecovara", 9 * HOUR),
     fox = w.animals[0],
     elephant = w.animals.find((a) => a.kind === "Elephant")!;
   w.animals = [fox, elephant];
@@ -117,9 +118,9 @@ test("permanent death, kin precedence, replacement and archived events", () => {
   }
   assert.equal(w.animals.find((a) => a.id === w.fox)?.kind, "Fox");
 });
-test("ten years of daily demographic decisions preserve bounded populations and ancestry", () => {
+test("twelve years of daily demographic decisions preserve bounded populations and ancestry", () => {
   const w = create("ecovara", 0);
-  for (let i = 0; i < 3650; i++) {
+  for (let i = 0; i < 96 * 12; i++) {
     w.time += day;
     population(w);
     w.events = [];
@@ -129,7 +130,7 @@ test("ten years of daily demographic decisions preserve bounded populations and 
   assert.ok(w.animals[0].dead);
   assert.notEqual(w.fox, 1);
   const children = w.animals.filter((a) => a.parents.length);
-  assert.ok(children.length > 30);
+  assert.ok(children.length > 15);
   assert.ok(
     children.some((a) =>
       a.parents.some((id) => children.some((c) => c.id === id)),
@@ -142,7 +143,7 @@ test("weather and time use the regional clock", () => {
   assert.equal(hour(w), 0);
   const climates = new Set(),
     seasons = new Set();
-  for (let n = 0; n < year; n += 7200) {
+  for (let n = 0; n < year; n += 300) {
     w.time = n;
     climate(w);
     climates.add(w.weather);
@@ -158,7 +159,7 @@ test("weather fronts turn over within a viewing session", () => {
     wetRun = 0,
     maxWetRun = 0;
   const seen = new Set<number>();
-  for (let n = 0; n < day; n += 480) {
+  for (let n = 0; n < 24 * day; n += 300) {
     w.time = n;
     climate(w);
     if (prev !== -1 && w.weather !== prev) changes++;
@@ -168,7 +169,7 @@ test("weather fronts turn over within a viewing session", () => {
     prev = w.weather;
     seen.add(w.weather);
   }
-  assert.ok(changes >= 24, `only ${changes} weather changes in a day`);
+  assert.ok(changes >= 20, `only ${changes} weather changes in a season`);
   assert.ok(maxWetRun <= 2, `wet run exceeded 2 fronts (${maxWetRun})`);
   assert.ok(seen.size >= 5);
   assert.ok(seen.has(3) || seen.has(4));

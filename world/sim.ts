@@ -31,7 +31,7 @@ import {
   type Kind,
 } from "./species";
 import { foxDecide, foxDrift, foxMood, type Plan } from "./actions";
-import { moon, part, sleepTime, tide } from "./cycle";
+import { moon, part, sleepTime, tide, calendarDate, HOUR, worldHour, worldClockSeconds } from "./cycle";
 import { energyWord, moodWord } from "./feelings";
 import { nearestPlaceId, places, type LandmarkKey, type PlaceId } from "./places";
 import {
@@ -162,10 +162,11 @@ export type HistoryPoint = {
   note?: string;
 };
 export type World = {
-  version: 1 | 2 | 3 | 4;
+  version: 1 | 2 | 3 | 4 | 5;
   seed: string;
   time: number;
   origin: number;
+  dayBase?: number;
   nextId: number;
   fox: number;
   animals: Animal[];
@@ -182,7 +183,7 @@ export type World = {
   serial: number;
   aiFoxReadyUntil?: number;
 };
-export const hour = (w: World) => ((w.origin + w.time) % day) / 3600;
+export const hour = (w: World) => worldHour(w.origin + w.time);
 const pick = <T>(list: T[], v: number) => list[Math.floor(list.length * v)];
 const firstNames =
   "Ember Taro Mica Sona Ash Nila Rusty Cedar Pip Suri Asha Flint Fern Moss Kavi Pihu Poppy Juniper River Saffron Tala Mango Rain Pebble Hazel Jasper Indigo Cloud Sage Opal Reed Teak Iris Echo Tamarind Lotus".split(
@@ -344,7 +345,7 @@ function seedBamboo(w: World) {
 export function create(seed: string, origin: number) {
   const w: World = {
     seed,
-    version: 4,
+    version: 5,
     origin,
     time: 0,
     nextId: 1,
@@ -400,12 +401,12 @@ export function create(seed: string, origin: number) {
 function recordHistory(w: World, noteText?: string) {
   if (!Array.isArray(w.history)) w.history = [];
   const last = w.history[w.history.length - 1];
-  if (!noteText && last && w.time - last.at < 1800) return;
+  if (!noteText && last && w.time - last.at < 300) return;
   const fg = forageStats(w);
-  const clock = w.origin + w.time;
+  const cal = calendarDate(w.origin, w.time, w.dayBase);
   const pt: HistoryPoint = {
     at: w.time,
-    day: Math.floor(clock / day) - Math.floor(w.origin / day) + 1,
+    day: cal.seasonDay,
     living: w.animals.filter(live).length,
     births: w.stats?.births ?? 0,
     hunted: w.stats?.hunted ?? 0,
@@ -434,20 +435,20 @@ function rawFront(seed: string, bucket: number, season: number, hr: number) {
 export function climate(w: World) {
   const t = w.time + w.origin,
     hr = hour(w),
-    b = Math.floor(t / 480);
-  // Weather turns over every eight minutes; 4 real hours = 1 ECOVARA season (Summer/Rainy/Autumn/Winter).
-  w.season = Math.floor(t / seasonDuration) % 4;
+    b = Math.floor(t / 300);
+  // Weather turns over every 5 min (twice per 10-min day); 4 real hours (24 days) = 1 ECOVARA season.
+  w.season = (((Math.floor(t / seasonDuration) % 4) + 4) % 4);
   let wx = rawFront(w.seed, b, w.season, hr);
   if (wx >= 3 && b > 0) {
-    const prevT1 = (b - 1) * 480;
-    const prevT2 = (b - 2) * 480;
-    const p1Season = Math.floor(prevT1 / seasonDuration) % 4;
-    const p1Hr = (((prevT1 % day) + day) % day) / 3600;
-    const p2Season = Math.floor(prevT2 / seasonDuration) % 4;
-    const p2Hr = (((prevT2 % day) + day) % day) / 3600;
+    const prevT1 = t - 300;
+    const prevT2 = t - 600;
+    const p1Season = (((Math.floor(prevT1 / seasonDuration) % 4) + 4) % 4);
+    const p1Hr = worldHour(prevT1);
+    const p2Season = (((Math.floor(prevT2 / seasonDuration) % 4) + 4) % 4);
+    const p2Hr = worldHour(prevT2);
     const prev1 = rawFront(w.seed, b - 1, p1Season, p1Hr);
     const prev2 = b > 1 ? rawFront(w.seed, b - 2, p2Season, p2Hr) : 0;
-    // Cap continuous rain/storm streaks: no back-to-back Storms, max 2 consecutive wet fronts (~16 min)
+    // Cap continuous rain/storm streaks: no back-to-back Storms, max 2 consecutive wet fronts (~10 min)
     if (prev1 >= 3 && prev2 >= 3) {
       wx = hash(w.seed, "clear", b) < 0.55 ? 0 : 1;
     } else if (wx === 4 && prev1 === 4) {
@@ -556,7 +557,7 @@ export function finishMeal(w: World, a: Animal) {
   const jitter = 0.85 + 0.3 * hash(w.seed, f.x, f.z, w.time);
   f.ready =
     w.time +
-    Math.round(baseHours * weatherScale * jitter * 3600);
+    Math.round(baseHours * weatherScale * jitter * HOUR);
   note(w, a, "Ate " + f.type + " near " + place(a) + ".");
   return true;
 }
@@ -645,7 +646,7 @@ function trySpeciesBirth(
       mother.health < 72 ||
       mother.food < 35 ||
       w.time - mother.lastBirth <
-        day * Math.min(360, kinds[k].life * 12) * cooldownScale
+        day * Math.min(72, kinds[k].life * 4) * cooldownScale
     )
       continue;
     const mate = nearest(
@@ -686,7 +687,7 @@ export function ecoPulse(w: World) {
     }
   for (const k of names) {
     const liveList = byKind.get(k)!;
-    if (liveList.length === 1 && w.time % 1800 === 0 && totalLive < 252) {
+    if (liveList.length === 1 && w.time % day === 0 && totalLive < 252) {
       const u = hash(w.seed, k, w.time, "pair-arrival");
       if (u < 0.35) {
         const migrant = spawn(w, k, homeFor(k, w.nextId, w), [], true);
@@ -717,14 +718,14 @@ export function ecoPulse(w: World) {
     );
     if (spawned) totalLive++;
   }
-  if (w.time % 1800 === 0) recordHistory(w);
+  if (w.time % day === 0) recordHistory(w);
 }
 export function population(w: World) {
   for (const a of w.animals)
     if (a.dead === undefined) {
       if (w.time - a.born >= a.life) die(w, a, "Old age");
       else if (hash(w.seed, a.id, w.time, "ill") < 0.003) {
-        a.sick = w.time + day * 2;
+        a.sick = w.time + day;
         note(w, a, "Fell ill.");
       }
     }
@@ -754,7 +755,8 @@ export function population(w: World) {
   }
   successor(w);
   humanPopulation(w);
-  recordHistory(w, `Day ${Math.floor((w.origin + w.time) / day) - Math.floor(w.origin / day) + 1} summary.`);
+  const cal = calendarDate(w.origin, w.time, w.dayBase);
+  recordHistory(w, `${cal.seasonName} Day ${cal.seasonDay} summary.`);
 }
 const live = (a: Animal) => a.dead === undefined;
 function dream(w: World, a: Animal) {
@@ -890,9 +892,9 @@ function move(w: World, a: Animal, dt: number) {
       (["Fleeing", "Hunting", "Following"].includes(a.act)
         ? 2
         : a.act === "Sleeping"
-          ? 1200
+          ? 200
           : a.act === "Sheltering"
-            ? 320
+            ? 120
             : 34);
 }
 // Torso half-length in model units at full growth, mirroring the viewer's proportions, so bodies part before meshes overlap.
@@ -1028,7 +1030,7 @@ function decide(
     a.water =
       s.mode === "water" ? 100 : Math.max(0, a.water - dt / (hot ? 180 : 320));
     a.energy = clamp(
-      a.energy + dt * (resting && !a.path.length ? 1 / 148 : -1 / 650),
+      a.energy + dt * (resting && !a.path.length ? 1 / 95 : -1 / 650),
       0,
       100,
     );
@@ -1440,7 +1442,7 @@ function decide(
     w.weather === 4 &&
     a.food > 30 &&
     a.water > 25 &&
-    act(w, a, "Sheltering", 320, dist(a, a.home) > 3 ? a.home : undefined)
+    act(w, a, "Sheltering", 120, dist(a, a.home) > 3 ? a.home : undefined)
   )
     return;
   if (
@@ -1452,7 +1454,7 @@ function decide(
       (dist(a, a.home) > 2 || !quietTarget(a)) && !inHollowSanctuary(a.home)
         ? a.home
         : undefined;
-    if ((restHome || quietTarget(a) || a.energy < 10) && act(w, a, "Sleeping", 1200, restHome))
+    if ((restHome || quietTarget(a) || a.energy < 10) && act(w, a, "Sleeping", 200, restHome))
       return;
   }
   if (a.kind === "Elephant" && !young(a, w.time)) {
@@ -1599,12 +1601,12 @@ export function tick(w: World) {
       -0.12,
       0.28,
     );
-    villageEnvTick(w.village, w.weather, w.season, w.time);
+    villageEnvTick(w.village, w.weather, w.season, w.time, w.origin + w.time);
   }
   if ((w.time + w.origin) % day === 0) population(w);
   else if (w.time % 180 === 0) {
     ecoPulse(w);
-    if (w.time % 900 === 0) humanPulse(w);
+    if (w.time % 300 === 0) humanPulse(w);
   }
   const cells = new Map<number, Animal[]>();
   const counts = new Map<Kind, number>();
@@ -1658,7 +1660,8 @@ export function tick(w: World) {
   humanSettle(w);
 }
 export function snapshot(w: World) {
-  const clock = w.origin + w.time;
+  const cal = calendarDate(w.origin, w.time, w.dayBase);
+  const clock = cal.clock;
   const sl = sleepTime(clock);
   const forage = forageStats(w);
   const species = {} as Record<Kind, number>;
@@ -1667,12 +1670,18 @@ export function snapshot(w: World) {
   return {
     time: w.time,
     origin: w.origin,
-    // the island's own day count: 1 on the calendar day it was made, +1 each midnight since
-    day: Math.floor(clock / day) - Math.floor(w.origin / day) + 1,
+    // Season-synced day count: 1..24 per 4h season (resets to Day 1 each season)
+    day: cal.seasonDay,
+    seasonDay: cal.seasonDay,
+    seasonDays: cal.seasonDays,
+    totalDay: cal.totalDay,
+    year: cal.yearNum,
+    hour: Math.round(cal.hour * 100) / 100,
+    clockSeconds: worldClockSeconds(clock),
     weather: w.weather,
     level: w.level,
-    season: w.season,
-    seasonNextIn: seasonDuration - (((clock % seasonDuration) + seasonDuration) % seasonDuration),
+    season: cal.season,
+    seasonNextIn: cal.seasonNextIn,
     seasonNextName: seasons[(w.season + 1) % 4],
     fox: w.fox,
     part: part(clock),
@@ -1999,6 +2008,56 @@ export function hydrate(w: World) {
       }
     }
   }
-  w.version = 4;
+  if ((w.version ?? 1) < 5) {
+    // Migrate from 24h real-time calendar to 10-min day (5m day / 5m night, 24 days per 4h season),
+    // rescaling ages proportionally and resetting the season calendar cleanly to Day 1 · 06:00.
+    const oldYear = 365 * 86400;
+    for (const a of w.animals) {
+      if (a.born < w.time) {
+        const relAge = Math.max(0, w.time - a.born);
+        a.born = w.time - Math.round((relAge / oldYear) * year);
+      }
+      a.life = Math.max(day, Math.round((a.life / oldYear) * year));
+      if (a.lastBirth > 0) {
+        const since = Math.max(0, w.time - a.lastBirth);
+        a.lastBirth = w.time - Math.round((since / oldYear) * year);
+      }
+      if (a.sick > w.time + day) a.sick = w.time + day;
+      a.cool = {};
+      a.lastDream = -1;
+      a.foundDay = -1;
+      if (a.plan && a.plan.until > w.time + 300) a.plan.until = w.time + 60;
+    }
+    for (const h of w.humans) {
+      if (h.born < w.time) {
+        const relAge = Math.max(0, w.time - h.born);
+        h.born = w.time - Math.round((relAge / oldYear) * year);
+      }
+      h.life = Math.max(day, Math.round((h.life / oldYear) * year));
+      if (h.lastBirth > 0) {
+        const since = Math.max(0, w.time - h.lastBirth);
+        h.lastBirth = w.time - Math.round((since / oldYear) * year);
+      }
+      if (h.sick > w.time + day) h.sick = w.time + day;
+      h.cool = {};
+      h.lastDream = -1;
+    }
+    const targetSeason = Math.max(0, Math.min(3, w.season ?? 0));
+    w.origin = targetSeason * seasonDuration + 6 * HOUR - w.time;
+    w.dayBase = targetSeason * seasonDuration;
+    let cropIdx = 0;
+    for (const node of w.village.nodes) {
+      if (node.kind === "crops") {
+        const idx = cropIdx++;
+        if (node.amount < node.max && (!node.regrowAt || node.regrowAt > w.time + day)) {
+          node.regrowAt = w.time + 90 * (idx + 1);
+        }
+      } else if (node.amount < node.max && node.regrowAt > w.time + day) {
+        node.regrowAt = w.time + 150;
+      }
+    }
+    climate(w);
+  }
+  w.version = 5;
   return w;
 }

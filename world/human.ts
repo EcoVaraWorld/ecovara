@@ -13,12 +13,14 @@ import {
   type Point,
 } from "./land";
 import { day, kinds, year } from "./species";
+import { HOUR, worldHour } from "./cycle";
 import { moodValue, moodWord, energyWord, type Need } from "./feelings";
 import {
   addVillageStock,
   buildingById,
   builtHuts,
   cropSeasonInfo,
+  cropStageSeconds,
   hasInvention,
   inVillage,
   isGuarded,
@@ -184,14 +186,14 @@ const roles: HumanRole[] = [
 ];
 
 const LIFT = 0.07;
-const FADE = 1200;
-const BELLY = 100 / (8 * 3600);
-const REST = 100 / (18 * 3600);
-const SOCIAL = 100 / (9 * 3600);
-const WONDER = 100 / (7 * 3600);
-const COMFORT = 100 / (10 * 3600);
+const FADE = 300;
+const BELLY = 100 / (1.5 * day);
+const REST = 100 / (1.3 * day);
+const SOCIAL = 100 / (1.4 * day);
+const WONDER = 100 / (1.2 * day);
+const COMFORT = 100 / (1.6 * day);
 
-const hourOf = (w: World) => (((w.origin + w.time) % day) + day) % day / 3600;
+const hourOf = (w: World) => worldHour(w.origin + w.time);
 const liveHuman = (h: Human) => h.dead === undefined;
 
 const humanThoughts: Record<HumanAction, string[]> = {
@@ -753,7 +755,7 @@ export function applyHumanAction(
           `${h.name} stayed out of the rain instead of tending the gardens.`,
         );
       const plots = w.village.nodes
-        .filter((n) => n.kind === "crops" && n.amount < n.max && (n.tendedAt ?? 0) <= w.time - 240)
+        .filter((n) => n.kind === "crops" && n.amount < n.max && (n.tendedAt ?? 0) <= w.time - 90)
         .sort((a, b) => a.amount - b.amount || dist(h, a.at) - dist(h, b.at));
       const plot = plots[0];
       if (!plot)
@@ -772,7 +774,7 @@ export function applyHumanAction(
           return refuseHuman(w, h, "Cannot reach Edge Gardens.", `${h.name} could not reach Edge Gardens.`);
       } else {
         facePoint(h, plot.at);
-        startHumanDo(w, h, "farm", 35, "Tending", taskText, { nodeId: plot.id });
+        startHumanDo(w, h, "farm", 25, "Tending", taskText, { nodeId: plot.id });
       }
       remember(h, "farm");
       h.lastResult = "farming";
@@ -837,7 +839,7 @@ export function applyHumanAction(
           w,
           h,
           "build",
-          55,
+          35,
           "Building",
           (target.built ? "Repairing " : "Building ") + target.name,
           { buildingId: target.id, progressed: 0 },
@@ -855,7 +857,7 @@ export function applyHumanAction(
         if (!startHumanWalk(w, h, "guard", at, "Guarding", "Heading to Forest Gate", { place: "watchpost" }))
           return refuseHuman(w, h, "Cannot reach Forest Gate.", `${h.name} could not reach Forest Gate.`);
       } else {
-        startHumanDo(w, h, "guard", 240, "Guarding", "Keeping watch at Forest Gate", { place: "watchpost" });
+        startHumanDo(w, h, "guard", 90, "Guarding", "Keeping watch at Forest Gate", { place: "watchpost" });
       }
       remember(h, "guard");
       h.lastResult = "guarding";
@@ -869,7 +871,7 @@ export function applyHumanAction(
         if (!startHumanWalk(w, h, "socialize", at, "Exploring", "Walking to Hearth Square", { place: "square" }))
           return refuseHuman(w, h, "Cannot reach Hearth Square.", `${h.name} could not reach Hearth Square.`);
       } else {
-        startHumanDo(w, h, "socialize", 200, "Socializing", "Talking by Hearth Square", { place: "square" });
+        startHumanDo(w, h, "socialize", 70, "Socializing", "Talking by Hearth Square", { place: "square" });
       }
       remember(h, "socialize");
       h.lastResult = "socializing";
@@ -900,12 +902,12 @@ export function humanDrift(w: World, h: Human, dt: number) {
   const busy = h.path.length > 0 || ["Chopping", "Quarrying", "Building", "Hunting"].includes(h.act);
   if (asleep) {
     h.food = clamp(h.food - dt * BELLY * 0.25, 0, 100);
-    h.water = clamp(h.water - dt / 1600, 0, 100);
-    h.energy = clamp(h.energy + dt * (100 / (6 * 3600)), 0, 100);
-    h.comfort = clamp(h.comfort + dt * (100 / 7200), 0, 100);
+    h.water = clamp(h.water - dt / 900, 0, 100);
+    h.energy = clamp(h.energy + dt * (100 / (5 * HOUR)), 0, 100);
+    h.comfort = clamp(h.comfort + dt * (100 / 240), 0, 100);
   } else {
     h.food = clamp(h.food - dt * BELLY, 0, 100);
-    h.water = clamp(h.water - dt / (w.weather === 5 ? 190 : 340), 0, 100);
+    h.water = clamp(h.water - dt / (w.weather === 5 ? 240 : 420), 0, 100);
     h.energy = clamp(h.energy - dt * REST * (busy ? 2 : 1), 0, 100);
     h.social = clamp(h.social - dt * SOCIAL, 0, 100);
     h.wonder = clamp(h.wonder - dt * WONDER, 0, 100);
@@ -967,7 +969,7 @@ function completeHumanPlan(
         v.stock.food -= 2;
         boost("Belly", 54);
         boost("Comfort", 8);
-        restFor(h, "eat", w, 25 * 60);
+        restFor(h, "eat", w, 180);
         humanNote(w, h, `${h.name} ate a meal at Village Granary.`);
       }
       break;
@@ -975,7 +977,7 @@ function completeHumanPlan(
     case "drink": {
       h.water = 100;
       boost("Comfort", 10);
-      restFor(h, "drink", w, 15 * 60);
+      restFor(h, "drink", w, 150);
       humanNote(w, h, `${h.name} drank cool water at Stone Well.`);
       break;
     }
@@ -989,7 +991,14 @@ function completeHumanPlan(
         node.tendedAt = w.time;
         node.regrowAt =
           node.amount < node.max
-            ? w.time + Math.round(seasonInfo.regrowHours * 3600)
+            ? w.time +
+              cropStageSeconds(
+                w.season,
+                w.weather,
+                node.variety ?? "veg",
+                hasInvention(v, "sun-irrigation"),
+                w.origin + w.time,
+              )
             : 0;
         const label = node.variety === "fruit" ? seasonInfo.fruit : seasonInfo.veg;
         boost("Curiosity", 6);
@@ -1022,8 +1031,17 @@ function completeHumanPlan(
         node.amount -= take;
         const seasonInfo = cropSeasonInfo(w.season);
         if (!node.regrowAt) {
-          const hrs = node.kind === "crops" ? seasonInfo.regrowHours : 1.8;
-          node.regrowAt = w.time + Math.round(hrs * 3600);
+          node.regrowAt =
+            node.kind === "crops"
+              ? w.time +
+                cropStageSeconds(
+                  w.season,
+                  w.weather,
+                  node.variety ?? "veg",
+                  hasInvention(v, "sun-irrigation"),
+                  w.origin + w.time,
+                )
+              : w.time + Math.round(0.32 * day);
         }
         const toolBonus =
           (node.kind === "wood" || node.kind === "stone") && hasInvention(v, "steel-tools") ? 1 : 0;
@@ -1108,14 +1126,14 @@ function completeHumanPlan(
     case "guard": {
       v.lastGuard = w.time;
       boost("Social", 8);
-      restFor(h, "guard", w, 20 * 60);
+      restFor(h, "guard", w, 180);
       humanNote(w, h, `${h.name} kept watch at Forest Gate.`);
       break;
     }
     case "socialize": {
       boost("Social", 28);
       boost("Comfort", 14);
-      restFor(h, "socialize", w, 30 * 60);
+      restFor(h, "socialize", w, 180);
       humanNote(w, h, `${h.name} shared stories by Hearth Square.`);
       break;
     }
@@ -1321,8 +1339,8 @@ export function humanDecide(
         return;
       }
       const durations: Record<string, [HumanAction, string, number]> = {
-        eat: ["Eating", "Eating at Village Granary", 90],
-        drink: ["Drinking", "Drinking at Stone Well", 45],
+        eat: ["Eating", "Eating at Village Granary", 35],
+        drink: ["Drinking", "Drinking at Stone Well", 25],
         gather: [
           plan.resource === "wood"
             ? "Chopping"
@@ -1338,26 +1356,26 @@ export function humanDecide(
               : plan.resource === "crops"
                 ? "Tending Edge Gardens"
                 : "Gathering herbs",
-          45,
+          30,
         ],
-        farm: ["Tending", "Tending Edge Gardens", 35],
-        store: ["Carrying", `Storing ${h.carrying?.kind ?? "goods"}`, 12],
+        farm: ["Tending", "Tending Edge Gardens", 25],
+        store: ["Carrying", `Storing ${h.carrying?.kind ?? "goods"}`, 10],
         build: [
           "Building",
           "Working on " + (buildingById(w.village, plan.buildingId ?? "")?.name ?? "village"),
-          55,
+          35,
         ],
-        guard: ["Guarding", "Keeping watch at Forest Gate", 180],
-        socialize: ["Socializing", "Talking at Hearth Square", 150],
+        guard: ["Guarding", "Keeping watch at Forest Gate", 90],
+        socialize: ["Socializing", "Talking at Hearth Square", 70],
         sleep: [
           "Sleeping",
-          "Sleeping at " +
+          "Asleep in " +
             (buildingById(w.village, h.homeHut)?.built
               ? buildingById(w.village, h.homeHut)!.name
-              : "Hearth Shelter"),
-          1200,
+              : (builtHuts(w.village)[0]?.name ?? "Hearth Shelter")),
+          160,
         ],
-        shelter: ["Sheltering", plan.text || "Sheltering from the rain", 75],
+        shelter: ["Sheltering", plan.text || "Sheltering from the rain", 50],
         hunt: ["Hunting", "Tracking game near the edge", 10],
       };
       const entry = durations[plan.action];
@@ -1419,8 +1437,8 @@ export function humanDecide(
   h.turn++;
   const u = (salt: number) => hash(w.seed, h.id, h.turn, salt);
   const hr = hourOf(w);
-  const night = hr >= 22 || hr < 5.5;
-  const watcherNight = h.role === "watcher" && hr >= 22 && hr < 0.5;
+  const night = hr >= 21.5 || hr < 5.5;
+  const watcherNight = h.role === "watcher" && (hr >= 21.5 || hr < 0.5);
   const v = w.village;
 
   // 1. Heal if sick and herbs exist
@@ -1449,9 +1467,9 @@ export function humanDecide(
         w,
         h,
         "sleep",
-        900,
+        160,
         "Sleeping",
-        "Asleep in " + (buildingById(v, h.homeHut)?.built ? buildingById(v, h.homeHut)!.name : "Hearth Shelter"),
+        "Asleep in " + (buildingById(v, h.homeHut)?.built ? buildingById(v, h.homeHut)!.name : (builtHuts(v)[0]?.name ?? "Hearth Shelter")),
       );
       return;
     }
@@ -1507,9 +1525,9 @@ export function humanDecide(
         w,
         h,
         "sleep",
-        900,
+        160,
         "Sleeping",
-        "Asleep in " + (buildingById(v, h.homeHut)?.built ? buildingById(v, h.homeHut)!.name : "Hearth Shelter"),
+        "Asleep in " + (buildingById(v, h.homeHut)?.built ? buildingById(v, h.homeHut)!.name : (builtHuts(v)[0]?.name ?? "Hearth Shelter")),
       );
       return;
     }
@@ -1605,7 +1623,7 @@ export function humanDecide(
       return;
 
     const needsTending = v.nodes.some(
-      (n) => n.kind === "crops" && n.amount < n.max && (n.tendedAt ?? 0) <= w.time - 240,
+      (n) => n.kind === "crops" && n.amount < n.max && (n.tendedAt ?? 0) <= w.time - 90,
     );
     if (
       needsTending &&
@@ -1621,7 +1639,7 @@ export function humanDecide(
       return;
   } else if (
     h.role === "forager" &&
-    v.nodes.some((n) => n.kind === "crops" && n.amount < n.max && (n.tendedAt ?? 0) <= w.time - 240) &&
+    v.nodes.some((n) => n.kind === "crops" && n.amount < n.max && (n.tendedAt ?? 0) <= w.time - 90) &&
     applyHumanAction(w, h, { action: "farm" }).ok
   ) {
     return;
@@ -1868,7 +1886,7 @@ function tryMarriageAndBirths(w: World, isDaily: boolean) {
         w.time - mother.born > 48 * year ||
         mother.health < 70 ||
         mother.food < 35 ||
-        w.time - mother.lastBirth < day * (isDaily ? 180 : 90)
+        w.time - mother.lastBirth < day * (isDaily ? 30 : 20)
       )
         continue;
       const partner = living.find(

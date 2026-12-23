@@ -1,4 +1,4 @@
-import { clamp, dist, hash, route } from "./land";
+import { banks, clamp, dist, hash, route } from "./land";
 import {
   places,
   offTrack,
@@ -7,7 +7,7 @@ import {
   placeIds,
 } from "./places";
 import type { PlaceId, LandmarkKey } from "./places";
-import { part, tide, sleepTime } from "./cycle";
+import { part, tide, sleepTime, HOUR, worldHour } from "./cycle";
 import { moodValue, type Need, needValue } from "./feelings";
 import { canHunt, composeThought, day, kinds, weatherNames, type Action } from "./species";
 import { claimKill, finishMeal, type Animal, type World } from "./sim";
@@ -67,18 +67,17 @@ export type ActionRequest =
 
 export type Outcome = { ok: true } | { ok: false; reason: string };
 
-// Waking hours and sleep. At a sleep the world turns all of it round:
-// rest comes back at the rate of all of it in an hour, comfort at half that.
-const BELLY = 100 / (6 * 3600);
-const REST = 100 / (20 * 3600);
-const SOCIAL = 100 / (8 * 3600);
-const WONDER = 100 / (5 * 3600);
-const COMFORT = 100 / (10 * 3600);
+// Waking hours and sleep under 10-minute ECOVARA days.
+const BELLY = 100 / (8 * day);
+const REST = 100 / (6 * day);
+const SOCIAL = 100 / (2.5 * day);
+const WONDER = 100 / (2 * day);
+const COMFORT = 100 / (3 * day);
 const LIFT = 0.07;
-const FADE = 1200; // a lift or knock fades over about twenty minutes
-const NAP_SECONDS = 120;
+const FADE = 300;
+const NAP_SECONDS = 30;
 
-const hourOf = (w: World) => ((w.origin + w.time) % day) / 3600;
+const hourOf = (w: World) => worldHour(w.origin + w.time);
 export const clockOf = (w: World) => w.origin + w.time;
 
 /** Diary line written by the world itself. */
@@ -231,7 +230,10 @@ function startWalk(
   };
   a.act = "Exploring";
   a.path = path;
-  a.speed = walkSpeed(a);
+  a.speed =
+    action === "go_to" && destPlace === "hollow" && sleepTime(clockOf(w))
+      ? Math.max(walkSpeed(a), 2.4)
+      : walkSpeed(a);
   a.doing = doing;
   delete a.target;
   a.until = w.time + 99999;
@@ -649,7 +651,7 @@ export function applyAction(
 
 /** Emergency curl-up when a sleep has been missed; not one of the four sleeps. */
 export function startNap(w: World, a: Animal) {
-  restFor(a, "nap", w, 4 * 3600);
+  restFor(a, "nap", w, 4 * HOUR);
   startDo(
     w,
     a,
@@ -723,35 +725,35 @@ function complete(w: World, a: Animal) {
       take("Curiosity", 10);
       if (feltBetter) addMood(w, a, LIFT);
       const key = a.landmark ? "inspect:lm:" + a.landmark : "inspect:" + a.here;
-      restFor(a, key, w, 30 * 60);
+      restFor(a, key, w, 4 * 60);
       line(w, a, a.name + " had a good look around " + shortLabel(a) + ".", "event");
       break;
     }
     case "wander": {
       take("Curiosity", 12);
       if (feltBetter) addMood(w, a, LIFT);
-      restFor(a, "wander:" + a.here, w, 30 * 60);
+      restFor(a, "wander:" + a.here, w, 4 * 60);
       line(w, a, a.name + " wandered about " + name + ".", "event");
       break;
     }
     case "think": {
       take("Curiosity", 10);
       if (feltBetter) addMood(w, a, LIFT);
-      restFor(a, "think", w, 45 * 60);
+      restFor(a, "think", w, 5 * 60);
       line(w, a, a.name + " sat and thought at " + shortLabel(a) + ".", "event");
       break;
     }
     case "watch": {
       take("Social", 18);
       if (feltBetter) addMood(w, a, LIFT);
-      restFor(a, "watch:" + a.here, w, 40 * 60);
+      restFor(a, "watch:" + a.here, w, 5 * 60);
       line(w, a, a.name + " sat with the " + place.neighbours.join(" and ") + " at " + name + ".", "event");
       break;
     }
     case "browse": {
       take("Curiosity", 12);
       if (feltBetter) addMood(w, a, LIFT);
-      restFor(a, "browse", w, 60 * 60);
+      restFor(a, "browse", w, 8 * 60);
       line(w, a, a.name + " looked something up on the old computer.", "event");
       break;
     }
@@ -779,10 +781,11 @@ function complete(w: World, a: Animal) {
 }
 void goodLabel;
 
-/** World time of the next 06:00, the start of a new day. */
+/** World time of the next 06:00, the start of morning daylight. */
 export function untilSix(w: World) {
+  const six = 6 * HOUR;
   const s = ((w.origin + w.time) % day + day) % day;
-  const delta = s < 6 * 3600 ? 6 * 3600 - s : day - s + 6 * 3600;
+  const delta = s < six ? six - s : day - s + six;
   return w.time + delta;
 }
 
@@ -876,13 +879,13 @@ export function foxDrift(w: World, a: Animal, dt: number) {
   const walking = a.plan?.phase === "walk" || a.path.length > 0;
   if (asleep) {
     a.food = clamp(a.food - dt * BELLY * 0.2, 0, 100);
-    a.water = clamp(a.water - dt / 1800, 0, 100);
-    a.energy = clamp(a.energy + dt * (100 / 3600), 0, 100);
-    a.comfort = clamp(a.comfort + dt * (100 / 7200), 0, 100);
+    a.water = clamp(a.water - dt / 2400, 0, 100);
+    a.energy = clamp(a.energy + dt * (100 / (2 * HOUR)), 0, 100);
+    a.comfort = clamp(a.comfort + dt * (100 / 240), 0, 100);
   } else {
     a.food = clamp(a.food - dt * BELLY, 0, 100);
     a.water = clamp(
-      a.water - dt / (w.weather === 5 ? 180 : 320),
+      a.water - dt / (w.weather === 5 ? 600 : 1080),
       0,
       100,
     );
@@ -1065,6 +1068,21 @@ function standIn(w: World, a: Animal, near: Animal[] = []) {
   }
   if (a.water < 36) {
     if (goUse(w, a, "soak")) return;
+    const bank = banks.length
+      ? banks.reduce((best, q) => (dist(a, q) < dist(a, best) ? q : best), banks[0])
+      : undefined;
+    if (bank) {
+      const path = dist(a, bank) > 1.2 ? route({ x: a.x, z: a.z }, bank, "land") : [];
+      if (dist(a, bank) <= 1.2 || path.length) {
+        a.act = "Drinking";
+        a.path = path;
+        a.speed = path.length ? walkSpeed(a) : 0;
+        a.until = w.time + 20;
+        a.next = w.time + 1;
+        a.doing = "Drinking by the water";
+        return;
+      }
+    }
   }
   if (!rain && a.food < 72 && !a.plan && a.act !== "Hunting" && a.act !== "Eating") {
     let bestCarIdx = -1;
@@ -1351,6 +1369,21 @@ export function foxDecide(w: World, a: Animal, dt: number, near: Animal[] = []) 
     a.speed = 0;
     a.until = w.time;
     a.next = w.time + 1;
+    return;
+  }
+  if (a.act === "Drinking" && !a.plan) {
+    if (a.path.length) {
+      follow(a, dt);
+      a.next = w.time + 1;
+      return;
+    }
+    a.water = 100;
+    a.act = "Resting";
+    a.speed = 0;
+    a.until = w.time;
+    a.doing = "";
+    a.next = w.time + 1;
+    line(w, a, a.name + " drank cool water along the bank.", "event");
     return;
   }
   // carry on a flee or fishing run that the generic danger code started

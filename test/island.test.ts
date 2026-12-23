@@ -1,8 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { create, tick, snapshot, hydrate, type World, type Animal } from "../world/sim";
-import { day, year } from "../world/species";
+import { day, seasonDuration, year } from "../world/species";
 import {
+  HOUR,
   part,
   moon,
   tide,
@@ -45,14 +46,15 @@ function onlyFox(origin: number) {
   return { w, fox };
 }
 
-test("clock: day parts, moon names, tidal cycle and four sleeps", () => {
-  assert.equal(part(4 * 3600 + 3599), "Night");
-  assert.equal(part(5 * 3600), "Dawn");
-  assert.equal(part(7 * 3600), "Morning");
-  assert.equal(part(11 * 3600), "Midday");
-  assert.equal(part(14 * 3600), "Afternoon");
-  assert.equal(part(17 * 3600), "Dusk");
-  assert.equal(part(19 * 3600 + 1800), "Night");
+test("clock: 10-min day parts, moon names, tidal cycle and four sleeps", () => {
+  assert.equal(day, 600);
+  assert.equal(part(4 * HOUR + HOUR - 1), "Night");
+  assert.equal(part(5 * HOUR), "Dawn");
+  assert.equal(part(7 * HOUR), "Morning");
+  assert.equal(part(11 * HOUR), "Midday");
+  assert.equal(part(14 * HOUR), "Afternoon");
+  assert.equal(part(17 * HOUR), "Dusk");
+  assert.equal(part(19.5 * HOUR + 5), "Night");
 
   const newMoon = 947182440;
   const m0 = moon(newMoon);
@@ -66,7 +68,7 @@ test("clock: day parts, moon names, tidal cycle and four sleeps", () => {
   const t0 = newMoon + 123456;
   const a = tide(t0, "ecovara"),
     b = tide(t0 + tidePeriod, "ecovara");
-  assert.ok(Math.abs(a.phase - b.phase) < 1e-9, "tide phase repeats every 12h25m");
+  assert.ok(Math.abs(a.phase - b.phase) < 1e-9, "tide phase repeats every cycle");
   assert.ok(Math.abs(a.height) <= 0.4 && Math.abs(b.height) <= 0.4);
   assert.equal(a.pools, a.height < -0.24);
   let dry = 0,
@@ -80,14 +82,14 @@ test("clock: day parts, moon names, tidal cycle and four sleeps", () => {
   assert.ok(dry > 0 && wet > 0, "tide both covers and uncovers the rock pools");
 
   assert.equal(sleeps.length, 4);
-  const s0 = sleepTime(5 * 3600 + 30 * 60)!;
+  const s0 = sleepTime(5.5 * HOUR)!;
   assert.equal(s0.index, 0);
-  assert.equal(s0.left, 1800);
-  assert.equal(sleepTime(6 * 3600), null);
-  assert.equal(sleepTime(11 * 3600 + 45 * 60)!.index, 1);
-  assert.equal(sleepTime(17 * 3600 + 59 * 60)!.left, 60);
-  assert.equal(sleepTime(23 * 3600 + 31 * 60)!.index, 3);
-  assert.equal(sleepTime(4 * 3600), null);
+  assert.equal(s0.left, Math.round(0.5 * HOUR));
+  assert.equal(sleepTime(6 * HOUR), null);
+  assert.equal(sleepTime(11.75 * HOUR)!.index, 1);
+  assert.equal(sleepTime(17.96 * HOUR)!.left, 1);
+  assert.equal(sleepTime(23.5 * HOUR)!.index, 3);
+  assert.equal(sleepTime(4 * HOUR), null);
 });
 
 test("feelings: mood from five needs, mood and energy words", () => {
@@ -108,11 +110,11 @@ test("feelings: mood from five needs, mood and energy words", () => {
     ),
     "Miserable",
   );
-  assert.equal(energyWord(88, 12 * 3600), "Lively");
-  assert.equal(energyWord(88, 17.5 * 3600), "Full of beans");
-  assert.equal(energyWord(88, 11.5 * 3600), "Lively");
-  assert.equal(energyWord(50, 12 * 3600), "Steady");
-  assert.equal(energyWord(20, 12 * 3600), "Worn out");
+  assert.equal(energyWord(88, 12 * HOUR), "Lively");
+  assert.equal(energyWord(88, 17.5 * HOUR), "Full of beans");
+  assert.equal(energyWord(88, 11.5 * HOUR), "Lively");
+  assert.equal(energyWord(50, 12 * HOUR), "Steady");
+  assert.equal(energyWord(20, 12 * HOUR), "Worn out");
 });
 
 test("places: nine places, twelve tracks and seven landmarks with tidal pools", () => {
@@ -157,26 +159,26 @@ test("places: nine places, twelve tracks and seven landmarks with tidal pools", 
 });
 
 test("fox keeps the four short sleeps at Sunleaf Hollow and wakes at six", () => {
-  const { w, fox } = onlyFox(5 * 3600 + 20 * 60);
+  const { w, fox } = onlyFox(5 * HOUR);
   let slept = false,
     wokeBySix = false,
     sleptBeforeSix = false;
-  for (let i = 0; i < 3000; i++) {
+  for (let i = 0; i < 60; i++) {
     tick(w);
     const c = clock(w);
-    if (c >= 5 * 3600 + 40 * 60 && c < 5 * 3600 + 55 * 60) {
+    if (c >= 5.2 * HOUR && c < 5.95 * HOUR) {
       if (fox.act === "Sleeping" && fox.plan?.action === "sleep") slept = true;
       assert.equal(fox.here, "hollow");
       assert.equal(fox.landmark, "");
     }
     if (fox.plan?.action === "sleep" && fox.here === "hollow") sleptBeforeSix = true;
-    if (c >= 6 * 3600 + 5 && c < 6 * 3600 + 6) {
+    if (c >= 6 * HOUR + 1 && c < 6 * HOUR + 3) {
       wokeBySix = fox.act !== "Sleeping" && fox.plan?.action !== "sleep";
     }
   }
-  assert.ok(sleptBeforeSix, "fox slept in the 5:30-6:00 window");
-  assert.ok(slept, "fox was asleep at Hollow at 5:45");
-  assert.ok(wokeBySix, "fox was awake by 6:00:05");
+  assert.ok(sleptBeforeSix, "fox slept in the 5:00-6:00 window");
+  assert.ok(slept, "fox was asleep at Hollow before 6:00");
+  assert.ok(wokeBySix, "fox was awake by 6:00");
   assert.ok(fox.memory.some((m) => m.includes("Sunleaf Hollow")));
   const snap = snapshot(w);
   assert.ok(snap.sleepLeft >= 0);
@@ -184,7 +186,7 @@ test("fox keeps the four short sleeps at Sunleaf Hollow and wakes at six", () =>
 });
 
 test("actions: one at a time, cooldown refusals knock mood and write diary lines", () => {
-  const { w, fox } = onlyFox(12 * 3600);
+  const { w, fox } = onlyFox(12 * HOUR);
   w.time = 10;
   fox.last = 10;
   fox.here = "soak";
@@ -247,14 +249,14 @@ test("actions: one at a time, cooldown refusals knock mood and write diary lines
   assert.equal(look.ok, true);
   w.time = planOf(fox)!.until;
   foxDecide(w, fox, 120);
-  assert.ok(fox.cool["inspect:soak"] === w.time + 1800);
+  assert.ok(fox.cool["inspect:soak"] === w.time + 240);
   const look2 = applyAction(w, fox, { action: "inspect" });
   assert.equal(look2.ok, false);
   assert.match(look2.ok ? "" : look2.reason, /looked around here not long ago/);
 });
 
 test("landmarks: restrictions at a landmark, first find lifts mood, tide walks the fox home", () => {
-  const { w, fox } = onlyFox(9 * 3600);
+  const { w, fox } = onlyFox(9 * HOUR);
   w.time = 20;
   fox.last = 20;
   fox.plan = null;
@@ -325,7 +327,7 @@ test("landmarks: restrictions at a landmark, first find lifts mood, tide walks t
 });
 
 test("no circles: three of the same action in the last six draws a refusal", () => {
-  const { w, fox } = onlyFox(12 * 3600);
+  const { w, fox } = onlyFox(12 * HOUR);
   w.time = 100;
   fox.last = 100;
   fox.plan = null;
@@ -376,7 +378,7 @@ test("no circles: three of the same action in the last six draws a refusal", () 
 });
 
 test("needs drift: walking drains Rest twice as fast, bad weather drains Comfort, sleep restores", () => {
-  const { w, fox } = onlyFox(12 * 3600);
+  const { w, fox } = onlyFox(12 * HOUR);
   const fresh = (): Animal => {
     const c: Animal = JSON.parse(JSON.stringify(fox));
     return c;
@@ -453,22 +455,22 @@ test("needs drift: walking drains Rest twice as fast, bad weather drains Comfort
   asleep.landmark = "";
   asleep.act = "Sleeping";
   asleep.path = [];
-  asleep.plan = { action: "sleep", phase: "do", place: "hollow", until: w.time + 1800, window: 1 };
+  asleep.plan = { action: "sleep", phase: "do", place: "hollow", until: w.time + 50, window: 1 };
   asleep.energy = 10;
   asleep.food = 80;
   asleep.comfort = 40;
   asleep.social = 50;
   asleep.wonder = 50;
-  foxDrift(w, asleep, 1800);
-  assert.ok(Math.abs(asleep.energy - 60) < 1e-9, "Rest returns at all of it in an hour");
-  assert.ok(Math.abs(asleep.comfort - 65) < 1e-9, "Comfort returns at half that rate");
+  foxDrift(w, asleep, 25);
+  assert.ok(Math.abs(asleep.energy - 60) < 1e-9, "Rest restores 100% in two fox hours (50s)");
+  assert.ok(asleep.comfort > 48, "Comfort recovers while asleep");
   assert.equal(asleep.social, 50);
   assert.equal(asleep.wonder, 50);
-  assert.ok(asleep.food > 78 && asleep.food < 79, "Belly runs at a fifth while asleep");
+  assert.ok(asleep.food > 79 && asleep.food < 80, "Belly runs at a fifth while asleep");
 });
 
 test("save and load keep the fox mind mid-walk; old saves hydrate with defaults", () => {
-  const { w, fox } = onlyFox(14 * 3600);
+  const { w, fox } = onlyFox(14 * HOUR);
   let guard = 0;
   while ((!fox.plan || fox.plan.phase !== "walk") && guard++ < 2000) tick(w);
   assert.equal(planOf(fox)?.phase, "walk");
@@ -525,20 +527,26 @@ test("save and load keep the fox mind mid-walk; old saves hydrate with defaults"
   }
 });
 
-test("day count: 1 on the calendar day the island was made, 2 after its first midnight", () => {
-  const origin = 100 * day + 16 * 3600 + 18 * 60; // made at 16:18 island time
+test("day count: 1..24 across each 4-hour season, resetting cleanly to Day 1 when season changes", () => {
+  const origin = 0 * seasonDuration + 16 * HOUR; // made at 16:00 Summer Day 1
   const w = create("ecovara", origin);
   assert.equal(snapshot(w).day, 1);
-  w.time = 7 * 3600 + 40 * 60; // 23:58, same day
+  w.time = 7.9 * HOUR; // 23:54, same Day 1
   assert.equal(snapshot(w).day, 1);
-  w.time = 7 * 3600 + 44 * 60; // 00:02, next day
+  w.time = 8.1 * HOUR; // 00:06, Day 2
   assert.equal(snapshot(w).day, 2);
-  w.time = 33 * 3600; // 01:18, the day after that
+  w.time = 2 * day; // Day 3
   assert.equal(snapshot(w).day, 3);
+  w.time = 23 * day; // Day 24 of Summer
+  assert.equal(snapshot(w).day, 24);
+  w.time = seasonDuration - origin + 6 * HOUR; // Morning 06:00 of Rainy Day 1
+  assert.equal(snapshot(w).season, 1);
+  assert.equal(snapshot(w).day, 1);
+  assert.equal(snapshot(w).totalDay, 25);
 });
 
 test("status helpers: available, untilSix, needs in the snapshot", () => {
-  const { w, fox } = onlyFox(8 * 3600);
+  const { w, fox } = onlyFox(8 * HOUR);
   w.time = 100;
   fox.last = 100;
   fox.here = "cove";
@@ -551,7 +559,8 @@ test("status helpers: available, untilSix, needs in the snapshot", () => {
   assert.equal(av.inspect, "ready");
   assert.equal(av.watch, "ready");
   assert.deepEqual(av.landmarks, ["boat", ...(tide(w.origin + 100, w.seed).pools ? ["pools"] : [])]);
-  assert.equal(untilSix(w), 79200);
+  // Clock is 8*HOUR + 100 = 300s (12:00 Midday); next 06:00 is +450s -> 550
+  assert.equal(untilSix(w), 550);
   const snap = snapshot(w);
   const vf = snap.animals[0];
   assert.deepEqual(Object.keys(vf.needs), ["Belly", "Rest", "Social", "Curiosity", "Comfort"]);

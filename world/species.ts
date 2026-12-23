@@ -1,6 +1,10 @@
 import type { Mode } from "./land";
-export const day = 86400,
-  year = 365 * day;
+/** 1 ECOVARA day = 10 real minutes (5m daylight + 5m night). */
+export const day = 600,
+  seasonDays = 24,
+  seasonDuration = seasonDays * day,
+  /** 1 ECOVARA year = 4 seasons = 96 ECOVARA days (16 real hours). */
+  year = 4 * seasonDuration;
 export type Diet = "hunter" | "grazer" | "forager" | "insects" | "fisher";
 /** Ground food a species eats; live prey is handled by canHunt. */
 export type FoodType = "fruit" | "grass" | "bamboo" | "insects" | "carrion";
@@ -62,7 +66,6 @@ export const canHunt = (k: Kind, b: Kind) => {
     b !== "Turtle"
   );
 };
-export const seasonDuration = 4 * 3600;
 export const seasons = [
   "Summer",
   "Rainy",

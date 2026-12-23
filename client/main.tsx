@@ -58,10 +58,12 @@ import {
   day,
   kinds,
   names,
+  seasonDays,
   year,
   seasons,
   weatherNames,
 } from "../world/species";
+import { calendarDate, worldClockSeconds, worldHour } from "../world/cycle";
 import type { Animal, Snapshot, Entry, Visible, VisibleHuman } from "../world/sim";
 import { places } from "../world/places";
 import type { VillageBuilding } from "../world/village";
@@ -74,6 +76,7 @@ type AiStatus = {
   intervalMs: number;
   foxTurns: number;
   wildlifeTurns: number;
+  villageTurns?: number;
   failures: number;
   lastAt: number;
   recent: {
@@ -312,11 +315,11 @@ function Portrait({ a }: { a: Pick<Visible, "kind"> | Pick<VisibleHuman, "role">
   );
 }
 function format(t: number) {
-  const d = new Date(t * 1000);
+  const d = new Date(worldClockSeconds(t) * 1000);
   return d.toISOString().slice(11, 16);
 }
 function formatClock(t: number) {
-  const d = new Date(t * 1000);
+  const d = new Date(worldClockSeconds(t) * 1000);
   return d.toISOString().slice(11, 19);
 }
 function age(a: Animal | Visible | VisibleHuman, t: number) {
@@ -636,7 +639,7 @@ function Details({
               <article key={e.key}>
                 <small>
                   {format(data.origin + e.at)} · Day{" "}
-                  {Math.floor((data.origin + e.at) / day) - Math.floor(data.origin / day) + 1} ·{" "}
+                  {calendarDate(data.origin, e.at).seasonDay} ·{" "}
                   {e.type}
                 </small>
                 <div className={e.type}>{e.text}</div>
@@ -946,7 +949,8 @@ function Details({
                 </div>
                 {data.ai?.active ? (
                   <p className="muted">
-                    {data.ai.foxTurns} {foxNow} turns · {data.ai.wildlifeTurns} wildlife batches (5 species/turn)
+                    {data.ai.foxTurns} {foxNow} turns · {data.ai.wildlifeTurns} wildlife batches
+                    {data.ai.villageTurns ? ` · ${data.ai.villageTurns} village batches` : ""}
                   </p>
                 ) : (
                   <p className="muted">
@@ -1124,13 +1128,14 @@ function Details({
           <>
             <h3>{formatClock(data.origin + data.time)}</h3>
             <p>
-              {data.part} · Day {data.day} ·{" "}
-              {seasons[data.season]} · {weatherNames[data.weather]}
+              {data.part} · {seasons[data.season]} · Day {data.day} of{" "}
+              {data.seasonDays ?? seasonDays} · Year {data.year ?? 1} ·{" "}
+              {weatherNames[data.weather]}
             </p>
             {data.seasonNextIn != null && (
               <p>
                 Next season ({data.seasonNextName ?? seasons[(data.season + 1) % 4]}) in{" "}
-                {durationText(data.seasonNextIn)} · 4 real hours per season
+                {durationText(data.seasonNextIn)} · resets to Day 1
               </p>
             )}
             <p>
@@ -1147,8 +1152,8 @@ function Details({
               <p>Asleep at Sunleaf Hollow · wakes in {waitText(data.sleepLeft)}</p>
             )}
             <p>
-              Time passes at the same pace as yours. The forest keeps living
-              while the local server runs.
+              Each ECOVARA day spans 10 real minutes (5 min day · 5 min night),
+              with 24 days in every 4-hour season.
             </p>
             <p>
               <a href="/almanac" target="_blank" rel="noreferrer">
@@ -1182,7 +1187,7 @@ function Details({
             <h4>Thoughts & AI</h4>
             <p>
               {data.ai?.active
-                ? `Autonomous AI · ${data.ai.foxTurns + data.ai.wildlifeTurns} live decisions`
+                ? `Autonomous AI · ${data.ai.foxTurns + data.ai.wildlifeTurns + (data.ai.villageTurns ?? 0)} live decisions`
                 : "Autonomous ecosystem rules · every creature decides independently."}
             </p>
             <h4>Read</h4>
@@ -1399,7 +1404,8 @@ function App() {
       data?.animals.find((v) => v.id === chosen) ??
       data?.humans?.find((v) => v.id === chosen),
     time = (data?.origin ?? 0) + (data?.time ?? 0),
-    night = time % day < 6 * 3600 || time % day >= 18 * 3600;
+    clockHr = worldHour(time),
+    night = clockHr < 6 || clockHr >= 18;
   const Weather = [
     night ? Moon : Sun,
     Wind,

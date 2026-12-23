@@ -5,6 +5,7 @@ import { drawHuman, drawVillage } from "./villageView";
 import { forest, water } from "./forest";
 import { clamp, ground, hash, p, shore, dist, villageCenter, type Point } from "../world/land";
 import { day, kinds, year } from "../world/species";
+import { worldHour } from "../world/cycle";
 import { places, type PlaceId } from "../world/places";
 import type { Snapshot, Visible, VisibleHuman } from "../world/sim";
 
@@ -507,8 +508,7 @@ void main(){
     const isHumanHero = hero === heroHuman;
     const s = isHumanHero ? 1.25 : size(hero as Visible),
       level = snapshot.level;
-    const hour =
-        ((((snapshot.time + snapshot.origin) % day) + day) % day) / 3600,
+    const hour = worldHour(snapshot.origin + snapshot.time),
       weather = snapshot.weather,
       elev = Math.sin(((hour - 6) * PI) / 12),
       daylight = clamp(elev * 2 + 0.17),

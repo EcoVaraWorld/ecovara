@@ -8,9 +8,9 @@ import { timingSafeEqual } from "node:crypto";
 import { Store } from "./storage";
 import { Voice, WildMind } from "./mind";
 import { feedNote, tick, snapshot, type World } from "./world/sim";
-import { day } from "./world/species";
+import { day, seasonDays } from "./world/species";
 import { humanDemographyStats } from "./world/human";
-import { part, moon, tide, sleepTime } from "./world/cycle";
+import { calendarDate, HOUR, part, moon, tide, sleepTime, worldClockSeconds } from "./world/cycle";
 import { places, placeIds, offTrack, landmarkKeys } from "./world/places";
 import { villagePlaceIds, villagePlaces, villageStockCaps } from "./world/village";
 import {
@@ -57,10 +57,7 @@ const file = process.env.JUNGLE_DB || "data/ecovara.db";
 if (!process.env.JUNGLE_DB && !existsSync(file) && existsSync("data/aranya.db"))
   copyFileSync("data/aranya.db", file);
 const store = new Store(file);
-const now = new Date(Date.now() + 19800000);
-const origin = Math.floor(
-  (now.getTime() - Date.UTC(now.getUTCFullYear(), 0, 1)) / 1000,
-);
+const origin = 6 * HOUR; // New worlds start on Summer · Day 1 · 06:00 Morning (5m daylight ahead)
 const w = store.load(process.env.JUNGLE_SEED || "ecovara", origin);
 const secret = store.secret();
 const adminSecret = process.env.ADMIN_SECRET || "";
@@ -262,9 +259,9 @@ async function moderated(text: string, who: string): Promise<boolean | null> {
   }
 }
 
-const startDay = Math.floor(w.origin / day);
-const islandDay = (at = w.time) =>
-  Math.floor((w.origin + at) / day) - startDay + 1;
+const startDay = Math.floor((w.dayBase ?? w.origin) / day);
+const islandDay = (at = w.time) => calendarDate(w.origin, at, w.dayBase).seasonDay;
+const totalIslandDay = (at = w.time) => calendarDate(w.origin, at, w.dayBase).totalDay;
 /** How many things this visitor may still leave today, by cookie and by address. */
 function roomLeft(visitor: string | null, ip: string, nowMs: number) {
   const today = utcDay(nowMs),
@@ -277,7 +274,7 @@ function roomLeft(visitor: string | null, ip: string, nowMs: number) {
   return allowed ? GIFT.visitorGifts - c.visitorGifts : 0;
 }
 const clockText = () => {
-  const s = (((w.origin + w.time) % day) + day) % day;
+  const s = worldClockSeconds(w.origin + w.time);
   return (
     String(Math.floor(s / 3600)).padStart(2, "0") +
     ":" +
@@ -309,7 +306,7 @@ function adminStatus() {
     paused: { since: pausedSince() },
     loop: {
       tickedAt: lastTickMs,
-      turns: voice.turns + wildMind.foxTurns + wildMind.wildlifeTurns,
+      turns: voice.turns + wildMind.foxTurns + wildMind.wildlifeTurns + wildMind.villageTurns,
       nextBeatAt: lastTickMs + 1000,
       failures: voice.failures + wildMind.failures,
       cachedShare: 0,
@@ -632,7 +629,16 @@ const server = createServer(async (req, res) => {
       {
         now: w.time,
         clock: clockText(),
-        island: { day: islandDay(), part: part(w.origin + w.time), weather: w.weather },
+        island: {
+          day: islandDay(),
+          seasonDay: islandDay(),
+          seasonDays,
+          totalDay: totalIslandDay(),
+          year: calendarDate(w.origin, w.time, w.dayBase).yearNum,
+          season: w.season,
+          part: part(w.origin + w.time),
+          weather: w.weather,
+        },
         doing: f?.doing || f?.act || "",
         sleepLeft: snapshot(w).sleepLeft,
         paused: pausedSince() > 0,
@@ -649,6 +655,11 @@ const server = createServer(async (req, res) => {
       {
         clock: clockText(),
         day: islandDay(),
+        seasonDay: islandDay(),
+        seasonDays,
+        totalDay: totalIslandDay(),
+        year: calendarDate(w.origin, w.time, w.dayBase).yearNum,
+        season: w.season,
         part: part(w.origin + w.time),
         moon: moon(w.origin + w.time),
         tide: t,
@@ -728,8 +739,8 @@ const server = createServer(async (req, res) => {
       publicCache,
     );
   if (path === "/api/diary") {
-    const asked = Number(url.searchParams.get("day") || islandDay());
-    const today = islandDay();
+    const today = totalIslandDay();
+    const asked = Number(url.searchParams.get("day") || today);
     const from = (startDay + asked - 1) * day - w.origin;
     const to = (startDay + asked) * day - w.origin;
     const kept = store.diaryBetween(Math.max(from, 0), Math.max(to, 0));
@@ -747,7 +758,7 @@ const server = createServer(async (req, res) => {
         link: null,
         errand: null,
       }));
-    return json(res, 200, { day: asked, today, entries }, asked === today ? publicCache : "public, max-age=3600");
+    return json(res, 200, { day: asked, seasonDay: islandDay(), today, entries }, asked === today ? publicCache : "public, max-age=3600");
   }
   if (path === "/api/memories") {
     const f = fox();
@@ -944,17 +955,17 @@ function docsPage() {
 <h2>The village</h2>
 <p>At the eastern edge of the forest stands Timberedge, a small settlement of huts, a hearth square, a granary, a timber yard, a stone well, edge gardens and a forest gate. Independent human villagers live here with their own needs, roles, families and diaries: they gather wood, stone, herbs and crops, build huts from scratch, keep watch at night and hunt when stores run low, while wildlife flees or raids the gardens.</p>
 
-<h2>A day</h2>
-<p>${who} keeps a day of four short sleeps: 05:30–06:00, 11:30–12:00, 17:30–18:00 and 23:30–00:00. Each is half an hour, and at a sleep the world turns rest round: Rest returns at the rate of all of it in an hour, Comfort at half that, Belly runs at a fifth, water at a thirtieth. ${who} wakes at six.</p>
-<p>Day parts are Dawn from 05:00, Morning from 07:00, Midday from 11:00, Afternoon from 14:00, Dusk from 17:00 and Night from 19:30. The moon keeps the real moon's month; the tide runs high every 12 h 25 min, and the rock pools are only walkable when the water is low.</p>
+<h2>A day &amp; seasons</h2>
+<p>Each ECOVARA day spans 10 real minutes: 5 minutes of daylight (06:00–18:00) and 5 minutes of night (18:00–06:00). Every 4 real hours completes a full 24-day season (Summer, Rainy, Autumn, Winter), resetting the calendar cleanly to Day 1; four seasons make one 96-day year.</p>
+<p>${who} keeps four scheduled rests across the day (Dawn, Midday, Dusk, and Midnight windows), waking at six. Day parts are Dawn from 05:00, Morning from 07:00, Midday from 11:00, Afternoon from 14:00, Dusk from 17:00 and Night from 19:30. Tide runs high twice each ECOVARA day (~5m 10s cycle) and rock pools uncover at low tide.</p>
 
 <h2>Needs, mood and energy</h2>
-<p>Five needs run from empty to full while ${who} is awake: Curiosity empties in five hours, Belly in six, Social in eight, Comfort in ten and Rest in twenty. Walking drains Rest twice as fast. Rain and storm drain Comfort 2.5×, heat 3×, a breeze 1.4×, and shelter cuts it to 0.3×.</p>
-<p>Mood is worked out from the five needs and lifted or knocked by what happens: a need that was low and is filled lifts it, a refusal knocks it seven times as hard, and either fades over about twenty minutes. The rings down the left side of the viewer show all five, mood and energy.</p>
+<p>Five needs run down while ${who} is awake over multi-day spans and refill through eating, drinking, resting, social company, shelter and curiosity. Walking drains Rest twice as fast; rain and storm drain Comfort 2.5×, heat 3×, a breeze 1.4×, and shelter cuts it to 0.3×.</p>
+<p>Mood is worked out from the five needs and lifted or knocked by what happens: a need that was low and is filled lifts it, a refusal knocks it seven times as hard, and either fades over minutes. The rings down the left side of the viewer show all five, mood and energy.</p>
 
 <h2>Actions</h2>
-<p>One thing at a time. Every request either starts something or is refused with a reason. A refusal changes nothing but mood and writes one plain diary line. Actions are <code>go_to</code>, <code>use_place</code>, <code>inspect</code>, <code>wander</code>, <code>think</code>, <code>watch</code>, <code>browse</code>, <code>make</code>, <code>arrange</code>, <code>decorate</code>, <code>rummage</code>, <code>say</code>, <code>wait</code>, plus <code>post</code>, <code>reply</code> and <code>write</code> when the world offers them.</p>
-<p>Nothing is done again straight away: a place's own action rests 20 minutes, a look round 30, a wander 30, a think 45, sitting with neighbours 40. The same action three times in the last six draws a refusal. Out at a landmark only inspect, think, wait and say are allowed; the tide coming back over the pools walks ${who} home.</p>
+<p>One thing at a time. Every request either starts something or is refused with a reason. A refusal changes nothing but mood and writes one plain diary line. Actions are <code>go_to</code>, <code>use_place</code>, <code>inspect</code>, <code>wander</code>, <code>think</code>, <code>watch</code>, <code>browse</code>, <code>make</code>, <code>arrange</code>, <code>decorate</code>, <code>rummage</code>, <code>say</code>, <code>wait</code>, plus <code>sleep</code> and <code>nap</code>.</p>
+<p>Actions rest briefly between turns (4 to 8 minutes depending on action; place cooldowns prevent immediate loops). The same action three times in the last six draws a refusal. Out at a landmark only inspect, think, wait and say are allowed; the tide coming back over the pools walks ${who} home.</p>
 
 <h2>Places and landmarks</h2>
 <p>Each place has what it does, what ${who} is doing while there, what is said when it is done, and how long it takes and rests. A landmark is found by wandering; the first find is news and lifts mood, and every find fills Curiosity.</p>
@@ -992,7 +1003,7 @@ function almanacPage() {
     `const out=document.getElementById('out');
 async function go(){try{
 const r=await fetch('/api/almanac');if(!r.ok)throw 0;const d=await r.json();
-out.innerHTML='<h2>'+d.clock+' · day '+d.day+'</h2><p>'+d.part+' · weather '+d.weather+' · moon '+d.moon.name+' ('+Math.round(d.moon.illumination*100)+'% lit)</p>'+
+out.innerHTML='<h2>'+d.clock+' · Day '+d.day+' of '+(d.seasonDays||24)+' · Year '+(d.year||1)+'</h2><p>'+d.part+' · '+['Summer','Rainy','Autumn','Winter'][d.season||0]+' · '+['Clear','Breezy','Mist','Rain','Storm','Heat'][d.weather||0]+' · moon '+d.moon.name+' ('+Math.round(d.moon.illumination*100)+'% lit)</p>'+
 '<p>Tide '+d.tide.direction+', '+d.tide.height.toFixed(2)+' m above mean water'+(d.tide.pools?' · the rock pools are uncovered':'')+'.</p>'+
 '<h2>Places</h2>'+d.places.map(p=>'<div class="card"><strong>'+p.name+'</strong> <span class="tag">'+p.takes+' s</span><span class="tag">rests '+p.rest+' s</span><br><span class="muted">'+p.does+' · '+p.doing+'</span></div>').join('')+
 '<h2>Landmarks</h2>'+d.landmarks.map(l=>'<div class="card"><strong>'+l.name+'</strong> <span class="tag">'+l.base+'</span>'+(l.tidal?'<span class="tag">tidal</span>':'')+(l.here?'':' <span class="tag">under water</span>')+'</div>').join('')+

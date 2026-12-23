@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { create, hydrate, tick, type Animal } from "../world/sim";
 import { kinds, names, type FoodType } from "../world/species";
 import { places } from "../world/places";
+import { HOUR } from "../world/cycle";
 import { applyAction, foxDecide } from "../world/actions";
 import { dist, p, shore } from "../world/land";
 
@@ -39,14 +40,14 @@ test("species: every kind eats its species diet and the fox never eats bamboo", 
 });
 
 test("bamboo grows at Bamboo Bend and saves from before bamboo are seeded once", () => {
-  const w = create("ecovara", 12 * 3600);
+  const w = create("ecovara", 12 * HOUR);
   const bamboo = w.food.filter((f) => f.type === "bamboo");
   assert.ok(bamboo.length > 10, "bamboo grows in the grove");
   for (const f of bamboo) {
     assert.ok(dist(f, p(-36, 17)) < 16, "bamboo stays at Bamboo Bend");
     assert.ok(shore(f.x, f.z) > 0, "bamboo stands on land");
   }
-  const old = create("ecovara", 12 * 3600);
+  const old = create("ecovara", 12 * HOUR);
   old.food = old.food.filter((f) => f.type !== "bamboo");
   const before = old.food.length;
   hydrate(old);
@@ -58,7 +59,7 @@ test("bamboo grows at Bamboo Bend and saves from before bamboo are seeded once",
 });
 
 test("bamboo eaters feed on bamboo; a fox never eats bamboo", () => {
-  const w = create("ecovara", 12 * 3600);
+  const w = create("ecovara", 12 * HOUR);
   const elephant = w.animals.find((a) => a.kind === "Elephant")!;
   w.animals = [elephant];
   w.food = w.food.filter((f) => f.type === "bamboo");
@@ -90,7 +91,7 @@ test("bamboo eaters feed on bamboo; a fox never eats bamboo", () => {
   );
 
   // a non-focal fox runs the generic feeding rules; bamboo is its only food
-  const w2 = create("ecovara", 12 * 3600);
+  const w2 = create("ecovara", 12 * HOUR);
   const fox = w2.animals.find((a) => a.kind === "Fox" && a.id !== w2.fox)!;
   w2.animals = [fox];
   w2.food = w2.food.filter((f) => f.type === "bamboo");
@@ -120,7 +121,7 @@ test("places: a species gains Belly only from food it eats", () => {
   assert.ok(places.leafy.food?.includes("fruit"));
   assert.ok(places.soak.food?.includes("insects"));
 
-  const w = create("ecovara", 12 * 3600);
+  const w = create("ecovara", 12 * HOUR);
   const fox = w.animals[0];
   const tiger = w.animals.find((a) => a.kind === "Tiger")!;
   w.animals = [fox, tiger];

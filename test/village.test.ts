@@ -2,14 +2,17 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { create, tick, population, snapshot, hydrate, climate, type World } from "../world/sim";
 import { allowed, p, route, dist, trees, townCenter } from "../world/land";
-import { day, seasonDuration, seasons } from "../world/species";
+import { day, seasonDuration, seasons, year } from "../world/species";
+import { HOUR, worldHour } from "../world/cycle";
 import {
   villagePlaces,
   villagePlaceIds,
   villageEnvTick,
   buildingById,
   cropSeasonInfo,
+  cropStageSeconds,
 } from "../world/village";
+import { WildMind } from "../mind";
 import {
   applyHumanAction,
   humanDecide,
@@ -29,7 +32,7 @@ function steps(w: World, n: number) {
 }
 
 test("village places and resource nodes sit on walkable land connected to the jungle", () => {
-  const w = create("ecovara", 9 * 3600);
+  const w = create("ecovara", 9 * HOUR);
   assert.equal(villagePlaceIds.length, 6);
   for (const id of villagePlaceIds) {
     const vp = villagePlaces[id];
@@ -51,7 +54,7 @@ test("village places and resource nodes sit on walkable land connected to the ju
 });
 
 test("humans: founding villagers, balanced women/elders, deterministic actions, explicit refusals and mood knocks", () => {
-  const w = create("ecovara", 1 * 3600);
+  const w = create("ecovara", 7 * HOUR);
   assert.equal(w.humans.length, 10);
   const stats = humanDemographyStats(w);
   assert.equal(stats.men, 5);
@@ -105,7 +108,7 @@ test("humans: founding villagers, balanced women/elders, deterministic actions, 
 });
 
 test("village economy: gathering, storing, building West Edge Hut and regrowth", () => {
-  const w = create("ecovara", day + 10 * 3600);
+  const w = create("ecovara", day + 10 * HOUR);
   w.weather = 0;
   const woodcutter = w.humans.find((h) => h.role === "woodcutter")!;
   woodcutter.plan = null;
@@ -130,7 +133,7 @@ test("village economy: gathering, storing, building West Edge Hut and regrowth",
   assert.ok(w.events.some((e) => e.id === woodcutter.id && e.text.includes("stored 3 wood")));
 
   // Pioneer genesis: Hearth campfire + 1 built house (North Hearth Hut) + 1 freshly staked site (Village Granary at 0%)
-  const fresh = create("ecovara", day + 10 * 3600);
+  const fresh = create("ecovara", day + 10 * HOUR);
   assert.equal(buildingById(fresh.village, "hearth")?.built, true);
   assert.equal(buildingById(fresh.village, "hut-1")?.built, true);
   assert.equal(fresh.village.buildings.filter((b) => b.kind !== "hearth" && b.built).length, 1);
@@ -235,7 +238,7 @@ test("village economy: gathering, storing, building West Edge Hut and regrowth",
   assert.ok(buildingById(w.village, "workshop"), "Timber Yard surveyed automatically after East Garden Hut");
 
   // Hunter hunts outside jungle prey -> increments w.stats.hunted & returns food to granary
-  const huntWorld = create("ecovara", 11 * 3600);
+  const huntWorld = create("ecovara", 11 * HOUR);
   const anya = huntWorld.humans.find((h) => h.role === "hunter")!;
   const deerList = huntWorld.animals.filter((a) => a.kind === "Deer");
   const deer = deerList[0]!;
@@ -275,7 +278,7 @@ test("village economy: gathering, storing, building West Edge Hut and regrowth",
 });
 
 test("human-wildlife interaction: boar raids gardens and watchers ward off tigers", () => {
-  const w = create("ecovara", 15 * 3600);
+  const w = create("ecovara", 15 * HOUR);
   const watcher = w.humans.find((h) => h.role === "watcher")!;
   const tiger = w.animals.find((a) => a.kind === "Tiger")!;
   w.animals = [tiger];
@@ -308,7 +311,7 @@ test("human-wildlife interaction: boar raids gardens and watchers ward off tiger
   assert.ok(tiger.avoid);
 
   // Unguarded boar raiding Edge Gardens
-  const w2 = create("ecovara", 15 * 3600);
+  const w2 = create("ecovara", 15 * HOUR);
   const boar = w2.animals.find((a) => a.kind === "Boar")!;
   w2.humans = [];
   w2.animals = [boar];
@@ -332,8 +335,8 @@ test("human-wildlife interaction: boar raids gardens and watchers ward off tiger
   assert.ok(w2.events.some((e) => e.text.includes("Raided Edge Gardens")));
 });
 
-test("save/restore determinism, v1->v2 migration, and multi-year village demography", () => {
-  const w = create("ecovara", 12 * 3600);
+test("save/restore determinism, v1->v5 migration, and multi-year village demography", () => {
+  const w = create("ecovara", 12 * HOUR);
   steps(w, 250);
   const store = new Store(":memory:");
   store.save(w);
@@ -343,13 +346,13 @@ test("save/restore determinism, v1->v2 migration, and multi-year village demogra
   steps(w, 150);
   assert.deepEqual(snapshot(restored), snapshot(w));
 
-  // Verify legacy v1 save and speedy v2/barren v3 saves migrate cleanly to v4 while keeping Jungle & Day intact
+  // Verify legacy v1..v4 saves migrate cleanly to v5 with calendar reset to Day 1 · 06:00 while preserving buildings & ages
   const legacy = JSON.parse(JSON.stringify(create("ecovara", 0))) as Record<string, unknown>;
   legacy.version = 1;
   delete legacy.village;
   delete legacy.humans;
   const migrated = hydrate(legacy as unknown as World);
-  assert.equal(migrated.version, 4);
+  assert.equal(migrated.version, 5);
   assert.equal(migrated.village.name, "Timberedge");
   assert.equal(migrated.village.buildings.filter((b) => b.kind !== "hearth" && b.built).length, 1);
   assert.equal(migrated.humans.length, 10);
@@ -359,10 +362,10 @@ test("save/restore determinism, v1->v2 migration, and multi-year village demogra
   ]);
   assert.equal(ids.size, migrated.animals.length + migrated.humans.length);
 
-  // Save migrated v1->v4, speedy v2->v4, and barren-crop v3->v4 in SQLite
+  // Save migrated v1->v5, speedy v2->v5, barren-crop v3->v5, and live v4->v5 in SQLite
   store.db.prepare("INSERT OR REPLACE INTO state VALUES(1,?)").run(JSON.stringify(legacy));
   const loadedLegacy = store.load("ecovara", 0);
-  assert.equal(loadedLegacy.version, 4);
+  assert.equal(loadedLegacy.version, 5);
   assert.equal(loadedLegacy.humans.length, 10);
 
   const speedyV2 = create("ecovara", 0);
@@ -372,7 +375,7 @@ test("save/restore determinism, v1->v2 migration, and multi-year village demogra
     b.progress = 100;
   }
   const upgradedV3 = hydrate(speedyV2);
-  assert.equal(upgradedV3.version, 4);
+  assert.equal(upgradedV3.version, 5);
   assert.equal(upgradedV3.village.buildings.filter((b) => b.kind !== "hearth" && b.built).length, 1);
 
   const barrenV3 = create("ecovara", 0);
@@ -382,12 +385,29 @@ test("save/restore determinism, v1->v2 migration, and multi-year village demogra
     if (n.kind === "crops") n.amount = 0;
   }
   const plantedV4 = hydrate(barrenV3);
-  assert.equal(plantedV4.version, 4);
-  assert.equal(plantedV4.village.buildings[2]!.built, true, "v3->v4 preserves already built structures");
+  assert.equal(plantedV4.version, 5);
+  assert.equal(plantedV4.village.buildings[2]!.built, true, "v3->v5 preserves already built structures");
   assert.ok(
     plantedV4.village.nodes.filter((n) => n.kind === "crops" && n.amount > 0).length === 6,
-    "v3->v4 wakes empty garden plots into vegetables & orchard fruits",
+    "v3->v5 wakes empty garden plots into vegetables & orchard fruits",
   );
+
+  // Live v4 save (365-day years, Day 6 Winter) upgrades to v5 without aging out existing villagers
+  const liveV4 = create("ecovara", 0);
+  liveV4.version = 4;
+  liveV4.season = 3;
+  liveV4.time = 510000;
+  const oldYear = 365 * 86400;
+  liveV4.humans[0]!.born = liveV4.time - 24 * oldYear;
+  liveV4.humans[0]!.life = 72 * oldYear;
+  const upgradedV5 = hydrate(liveV4);
+  assert.equal(upgradedV5.version, 5);
+  assert.equal(upgradedV5.season, 3);
+  assert.equal(snapshot(upgradedV5).day, 1, "v4->v5 resets calendar cleanly to Day 1");
+  assert.equal(snapshot(upgradedV5).totalDay, 1, "v4->v5 anchors totalDay at 1");
+  assert.equal(snapshot(upgradedV5).year, 1, "v4->v5 starts cleanly in Year 1");
+  assert.ok(Math.abs(worldHour(upgradedV5.origin + upgradedV5.time) - 6) < 0.05, "v4->v5 begins at 06:00 Morning");
+  assert.ok((upgradedV5.time - upgradedV5.humans[0]!.born) / year < 30, "v4->v5 rescales age proportionally without mass death");
   store.db.close();
 
   // Multi-year human demography keeps population bounded and healthy, recording births, marriages & deaths
@@ -425,7 +445,7 @@ test("4-hour seasons, woodland trees in Town area, rain shelter rules, seasonal 
   );
 
   // 2. In rain/storm, villagers refuse outdoor work, cancel active outdoor walks/benches without freezing, and shelter inside hut (<1.4m) or under tree outside
-  const rw = create("ecovara", 14 * 3600);
+  const rw = create("ecovara", 14 * HOUR);
   rw.weather = 4; // Storm
   const outsideHunter = rw.humans.find((h) => h.role === "hunter")!;
   const villageWorker = rw.humans.find((h) => h.role === "woodcutter")!;
@@ -491,7 +511,7 @@ test("4-hour seasons, woodland trees in Town area, rain shelter rules, seasonal 
   assert.ok(healed.humans[0]!.until <= healed.time, "hydrate clears orphaned walk freeze timers");
 
   // 3. Seasonal availability triggers inventions & boosts capacity
-  const iw = create("ecovara", 5 * 3600); // Rainy season (hour 5)
+  const iw = create("ecovara", seasonDuration + 12 * HOUR); // Rainy season daytime
   climate(iw);
   iw.weather = 3;
   iw.village.stock.stone = 10;
@@ -511,7 +531,7 @@ test("4-hour seasons, woodland trees in Town area, rain shelter rules, seasonal 
   void humanPulse;
 
   // 4. Farmers actively plant empty beds and water vegetables & orchard fruits (including young foragers)
-  const fw = create("ecovara", day + 10 * 3600);
+  const fw = create("ecovara", day + 10 * HOUR);
   fw.weather = 0;
   const emptyBed = fw.village.nodes.find((n) => n.kind === "crops" && n.variety === "veg")!;
   const fruitBed = fw.village.nodes.find((n) => n.kind === "crops" && n.variety === "fruit")!;
@@ -540,4 +560,48 @@ test("4-hour seasons, woodland trees in Town area, rain shelter rules, seasonal 
     false,
     "Foragers plant & tend empty soil instead of spamming mood-crashing crop refusals",
   );
+
+  // 5. Daylight speeds up crop/fruit maturation compared to night, and AI village director sends villagers to farm seasonal crops
+  const sunSec = cropStageSeconds(0, 0, "veg", false, 12 * HOUR);
+  const nightSec = cropStageSeconds(0, 0, "veg", false, 23 * HOUR);
+  assert.ok(sunSec < nightSec, "Daylight grows crops faster than nighttime");
+  const aw = create("ecovara", 10 * HOUR);
+  aw.weather = 0;
+  for (const h of aw.humans) {
+    h.plan = null;
+    h.path = [];
+    h.carrying = null;
+    h.cool = {};
+    h.food = 85;
+    h.water = 85;
+    h.energy = 85;
+    h.act = "Resting";
+  }
+  const mind = new WildMind({ GROQ_API_KEY: "test-key" }, async (_url, init) => {
+    const body = JSON.parse(String(init?.body || "{}")) as {
+      messages: { role: string; content: string }[];
+    };
+    const usr = JSON.parse(body.messages[1].content) as {
+      villagers: { id: number; role: string }[];
+    };
+    return Response.json({
+      choices: [
+        {
+          message: {
+            content: JSON.stringify({
+              decisions: usr.villagers.map((v) => ({
+                id: v.id,
+                action: v.role === "builder" ? "build" : "farm",
+                thought: "Midday sun warms the vegetable rows nicely.",
+              })),
+            }),
+          },
+        },
+      ],
+    });
+  });
+  return mind.planVillage(aw, 1000).then((ok) => {
+    assert.equal(ok, true, "AI village director successfully plans seasonal farming & building tasks");
+    assert.ok(mind.villageTurns >= 1);
+  });
 });

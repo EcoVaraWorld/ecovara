@@ -8,6 +8,8 @@ import {
   villageCenter,
   type Point,
 } from "./land";
+import { day } from "./species";
+import { HOUR, worldHour } from "./cycle";
 
 // ECOVARA Phase 2 — Timberedge Village at the eastern forest's edge.
 // Pure deterministic state & geometry read by the simulation, viewer, almanac, and tests.
@@ -190,13 +192,15 @@ export type VillageState = {
 };
 
 export function cropSeasonInfo(season: number) {
-  // 0 Summer, 1 Rainy, 2 Autumn, 3 Winter
+  // 0 Summer, 1 Rainy, 2 Autumn, 3 Winter — vegDays/fruitDays are full 0->5 days (1 day = 10 real min).
   if (season === 1)
     return {
       name: "Monsoon Taro & Guavas",
       veg: "Monsoon Taro",
       fruit: "Sweet Guavas",
       yieldMult: 2,
+      vegDays: 0.85,
+      fruitDays: 1.15,
       regrowHours: 0.9,
       sproutColor: "#4ca64a",
       ripeColor: "#89cb4b",
@@ -208,6 +212,8 @@ export function cropSeasonInfo(season: number) {
       veg: "Autumn Squash",
       fruit: "Crisp Apples",
       yieldMult: 3,
+      vegDays: 1.2,
+      fruitDays: 1.5,
       regrowHours: 1.4,
       sproutColor: "#b8963c",
       ripeColor: "#e28a32",
@@ -219,6 +225,8 @@ export function cropSeasonInfo(season: number) {
       veg: "Frost Turnips",
       fruit: "Winter Oranges",
       yieldMult: 2,
+      vegDays: 1.6,
+      fruitDays: 2.0,
       regrowHours: 1.8,
       sproutColor: "#6aa87e",
       ripeColor: "#a2d6b6",
@@ -229,11 +237,31 @@ export function cropSeasonInfo(season: number) {
     veg: "Sun Maize",
     fruit: "Golden Mangoes",
     yieldMult: 2,
+    vegDays: 1.0,
+    fruitDays: 1.35,
     regrowHours: 1.2,
     sproutColor: "#63ab3f",
     ripeColor: "#e6c347",
     fruitColor: "#ff9e24",
   };
+}
+
+/** Real seconds per +1 stage for garden crops/fruit under 10m ECOVARA days & 5m sun cycle. */
+export function cropStageSeconds(
+  season: number,
+  weather: number,
+  variety: "veg" | "fruit" = "veg",
+  hasIrrigation = false,
+  clock = 6 * HOUR,
+) {
+  const info = cropSeasonInfo(season);
+  const fullDays = variety === "fruit" ? info.fruitDays : info.vegDays;
+  const baseStage = (fullDays * day) / 5;
+  const hr = worldHour(clock);
+  const sunMult = hr >= 9 && hr < 15 ? 0.78 : hr >= 6 && hr < 18 ? 0.88 : 1.45;
+  const rainMult = weather === 3 || weather === 4 ? 0.72 : 1;
+  const irrMult = hasIrrigation ? 0.72 : 1;
+  return Math.max(25, Math.round(baseStage * sunMult * rainMult * irrMult));
 }
 
 export function hasInvention(v: { inventions?: VillageInvention[] }, id: string) {
@@ -369,7 +397,7 @@ export function createVillage(seed: string): VillageState {
         at,
         amount: initial,
         max: group.max,
-        regrowAt: initial < group.max ? 900 * (i + 1) : 0,
+        regrowAt: initial < group.max ? 90 * (i + 1) : 0,
         ...(group.kind === "crops"
           ? { variety: (i < 4 ? "veg" : "fruit") as "veg" | "fruit", tendedAt: 0 }
           : {}),
@@ -488,23 +516,31 @@ export function villageEnvTick(
   weather: number,
   season: number,
   time: number,
+  clock = time,
 ) {
-  // Regrow depleted resource nodes over simulated hours according to season & weather.
-  const cropInfo = cropSeasonInfo(season);
+  // Regrow depleted resource nodes over ECOVARA days according to season, daylight & weather.
+  const hasIrr = hasInvention(v, "sun-irrigation");
   const rainBoost = weather === 3 || weather === 4 ? 0.72 : 1;
   for (const node of v.nodes) {
     if (node.amount < node.max && time >= node.regrowAt) {
       node.amount = Math.min(node.max, node.amount + 1);
-      const baseH =
-        node.kind === "crops"
-          ? cropInfo.regrowHours * (hasInvention(v, "sun-irrigation") ? 0.72 : 1)
-          : season === 1 || weather === 3
-            ? 1.5
-            : season === 3
-              ? 2.4
-              : 1.8;
-      node.regrowAt =
-        node.amount < node.max ? time + Math.round(baseH * rainBoost * 3600) : 0;
+      if (node.kind === "crops") {
+        node.regrowAt =
+          node.amount < node.max
+            ? time +
+              cropStageSeconds(
+                season,
+                weather,
+                node.variety ?? "veg",
+                hasIrr,
+                clock,
+              )
+            : 0;
+      } else {
+        const resScale = season === 1 || weather === 3 ? 0.25 : season === 3 ? 0.42 : 0.32;
+        node.regrowAt =
+          node.amount < node.max ? time + Math.round(day * resScale * rainBoost) : 0;
+      }
     }
   }
 
@@ -527,5 +563,5 @@ export function builtHuts(v: VillageState) {
 }
 
 export function isGuarded(v: VillageState, time: number) {
-  return time - v.lastGuard < 900;
+  return time - v.lastGuard < Math.round(0.5 * day);
 }

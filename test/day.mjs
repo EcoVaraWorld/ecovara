@@ -1,10 +1,10 @@
 import { create, tick } from "../world/sim.ts";
-import { names, day } from "../world/species.ts";
+import { names, day, seasonDays } from "../world/species.ts";
 import assert from "node:assert/strict";
-const w = create("ecovara", 80100);
-for (let i = 0; i < day; i++) {
+const w = create("ecovara", 150);
+for (let i = 0; i < seasonDays * day; i++) {
   tick(w);
-  if (i % 3600 === 0) w.events = [];
+  if (i % day === 0) w.events = [];
 }
 const living = w.animals.filter((a) => a.dead === undefined);
 console.table(

@@ -1,11 +1,12 @@
 import { hour, feedNote, note, type World, type Entry, type Animal, type WildlifeGoal } from "./world/sim";
 import { dist, place } from "./world/land";
-import { weatherNames, names, kinds } from "./world/species";
+import { weatherNames, names, kinds, seasons } from "./world/species";
 import { applyAction, available, clockOf, foxMood, type ActionRequest } from "./world/actions";
-import { humanMood } from "./world/human";
+import { applyHumanAction, humanMood, humanNote, humanStage } from "./world/human";
+import { buildingById, cropSeasonInfo } from "./world/village";
 import { energyWord, moodWord } from "./world/feelings";
 import { landmarkKeys, offTrack, placeIds, places, type LandmarkKey, type PlaceId } from "./world/places";
-import { tide } from "./world/cycle";
+import { calendarDate, part, tide } from "./world/cycle";
 
 export type ProviderSpec = {
   id: string;
@@ -208,6 +209,7 @@ export class Voice {
     )
       return;
     const mood = a ? foxMood(w, a) : humanMood(w, h!);
+    const cal = calendarDate(w.origin, w.time);
     this.pending = {
       e,
       priority,
@@ -219,7 +221,9 @@ export class Voice {
         a ? a.kind : `Human (${h!.role})`,
         entity.doing || entity.act,
         a ? place(a) : h!.here,
-        Math.floor(hour(w)) + "h",
+        `${cal.seasonName} Day ${cal.seasonDay}`,
+        part(cal.clock),
+        Math.floor(cal.hour) + "h",
         weatherNames[w.weather],
         "Belly " + Math.round(entity.food),
         "Rest " + Math.round(entity.energy),
@@ -367,6 +371,7 @@ export class WildMind {
   busy = false;
   foxTurns = 0;
   wildlifeTurns = 0;
+  villageTurns = 0;
   failures = 0;
   lastAt = 0;
   lastProvider = "";
@@ -375,6 +380,7 @@ export class WildMind {
   nextWildAt = 0;
   cursor = 0;
   rotateIndex = 0;
+  batchCycle = 0;
   skipUntil = new Map<string, number>();
   recent: DecisionRecord[] = [];
 
@@ -408,13 +414,16 @@ export class WildMind {
   status(now = Date.now()) {
     const all = configuredProviders(this.env);
     return {
-      active: this.providers(now).length > 0 && (this.foxTurns + this.wildlifeTurns > 0 || all.length > 0),
+      active:
+        this.providers(now).length > 0 &&
+        (this.foxTurns + this.wildlifeTurns + this.villageTurns > 0 || all.length > 0),
       providers: all.map((p) => p.id),
       provider: this.lastProvider || (all[0]?.id ?? "local"),
       model: this.lastModel || (all.length ? all[0].model : "Local"),
       intervalMs: this.intervalMs(),
       foxTurns: this.foxTurns,
       wildlifeTurns: this.wildlifeTurns,
+      villageTurns: this.villageTurns,
       failures: this.failures,
       lastAt: this.lastAt,
       recent: this.recent.slice(-8).reverse(),
@@ -432,6 +441,7 @@ export class WildMind {
       intervalMs: this.intervalMs(),
       foxTurns: this.foxTurns,
       wildlifeTurns: this.wildlifeTurns,
+      villageTurns: this.villageTurns,
       failures: this.failures,
       lastAt: this.lastAt,
       recent: this.recent
@@ -527,7 +537,12 @@ export class WildMind {
     if (now >= this.nextWildAt) {
       this.busy = true;
       this.nextWildAt = now + cadence;
+      const runVillage = this.batchCycle++ % 2 === 1;
       try {
+        if (runVillage) {
+          const ok = await this.planVillage(w, now);
+          if (ok) return true;
+        }
         return await this.planWildlife(w, now);
       } finally {
         this.busy = false;
@@ -537,6 +552,7 @@ export class WildMind {
   }
 
   async planFox(w: World, fox: Animal, now = Date.now()): Promise<boolean> {
+    const cal = calendarDate(w.origin, w.time);
     const tideNow = tide(clockOf(w), w.seed);
     const mood = foxMood(w, fox);
     const avail = available(w, fox);
@@ -550,6 +566,11 @@ export class WildMind {
       `Valid PlaceIds: ${placeIds.join(",")}. Valid LandmarkKeys: ${landmarkKeys.join(",")}. ` +
       `Prefer exploring unvisited places/landmarks, caring for low needs, or making/watching things rather than repeating. Keep "thought" a single plain sensory sentence under 15 words.`;
     const usr = JSON.stringify({
+      season: cal.seasonName,
+      dayOfSeason: cal.seasonDay,
+      dayPart: part(cal.clock),
+      hour: Math.floor(cal.hour),
+      daylight: cal.isDaylight,
       here: fox.here,
       placeName: places[fox.here]?.name,
       landmark: fox.landmark || null,
@@ -682,12 +703,17 @@ export class WildMind {
       `Valid PlaceIds: ${placeIds.join(",")}. ` +
       `Pick instincts that make ecological sense (hunters hunt/patrol, thirsty drink, fertile adults seek mates, tired rest). Each "thought" must be <=14 words first-person sensory animal voice, no quotes/emoji.`;
 
+    const cal = calendarDate(w.origin, w.time);
     const out = await this.askJson(
       [
         { role: "system", content: sys },
         {
           role: "user",
           content: JSON.stringify({
+            season: cal.seasonName,
+            dayOfSeason: cal.seasonDay,
+            dayPart: part(cal.clock),
+            daylight: cal.isDaylight,
             weather: weatherNames[w.weather],
             hour: Math.floor(hour(w)),
             animals: summary,
@@ -740,6 +766,144 @@ export class WildMind {
 
     if (!applied) return false;
     this.wildlifeTurns++;
+    this.failures = 0;
+    this.lastAt = w.time;
+    this.lastProvider = spec.id;
+    this.lastModel = spec.model;
+    return true;
+  }
+
+  /** Batch up to 3 awake free villagers in ONE AI call so farm tending, harvesting & building match season and time of day. */
+  async planVillage(w: World, now = Date.now()): Promise<boolean> {
+    if (!w.humans?.length || w.weather === 3 || w.weather === 4) return false;
+    const cal = calendarDate(w.origin, w.time);
+    const isNight = cal.hour >= 21.5 || cal.hour < 5.5;
+    if (isNight) return false;
+
+    const candidates = w.humans.filter(
+      (h) =>
+        h.dead === undefined &&
+        !h.carrying &&
+        (!h.plan || h.plan.action === "wait") &&
+        h.act !== "Sleeping" &&
+        h.act !== "Sheltering" &&
+        h.act !== "Fleeing" &&
+        h.act !== "Defending" &&
+        h.food >= 38 &&
+        h.water >= 38 &&
+        h.energy >= 24 &&
+        humanStage(h, w.time) !== "Newborn",
+    );
+    if (!candidates.length) return false;
+
+    // Prioritize foragers when crops need tending or harvesting, plus builders/woodcutters.
+    const sorted = [...candidates].sort((a, b) => {
+      const pa = a.role === "forager" ? 0 : a.role === "builder" ? 1 : 2;
+      const pb = b.role === "forager" ? 0 : b.role === "builder" ? 1 : 2;
+      return pa - pb;
+    });
+    const picked = sorted.slice(0, 3);
+    const cropInfo = cropSeasonInfo(w.season);
+    const gardens = w.village.nodes
+      .filter((n) => n.kind === "crops")
+      .map((n) => ({
+        id: n.id,
+        variety: n.variety ?? "veg",
+        crop: n.variety === "fruit" ? cropInfo.fruit : cropInfo.veg,
+        stage: n.amount,
+        max: n.max,
+      }));
+    const activeBuild = w.village.buildings.find((b) => !b.built);
+
+    const sys =
+      `You coordinate villagers in Timberedge, ECOVARA (10-minute days: 5m daylight, 5m night; seasonal vegetables & orchard fruits grow faster with sun & tending). ` +
+      `Return ONLY JSON: {"decisions":[{"id":number,"action":"farm"|"gather"|"build"|"guard"|"socialize","resource"?:"crops"|"wood"|"stone"|"herbs","thought":string}]}. ` +
+      `Pick tasks suited to role, ${cal.seasonName} season (${cropInfo.veg}, ${cropInfo.fruit}), garden stage (farm empty/growing beds, gather crops when >=4), or active building. ` +
+      `Each "thought" must be <=14 words first-person sensory voice, no quotes/emoji/tech.`;
+
+    const out = await this.askJson(
+      [
+        { role: "system", content: sys },
+        {
+          role: "user",
+          content: JSON.stringify({
+            season: cal.seasonName,
+            dayOfSeason: cal.seasonDay,
+            dayPart: part(cal.clock),
+            hour: Math.floor(cal.hour),
+            weather: weatherNames[w.weather],
+            stock: w.village.stock,
+            building: activeBuild ? { id: activeBuild.id, name: activeBuild.name, progress: activeBuild.progress } : null,
+            gardens,
+            villagers: picked.map((h) => ({
+              id: h.id,
+              name: h.name,
+              role: h.role,
+              here: h.here,
+              energy: Math.round(h.energy),
+            })),
+          }),
+        },
+      ],
+      300,
+      now,
+    );
+    if (!out || !Array.isArray(out.data.decisions)) return false;
+
+    const { spec, data } = out;
+    const byId = new Map(picked.map((h) => [h.id, h]));
+    let applied = 0;
+
+    for (const rawItem of data.decisions as unknown[]) {
+      if (!rawItem || typeof rawItem !== "object") continue;
+      const item = rawItem as Record<string, unknown>;
+      const human = byId.get(Number(item.id));
+      if (!human) continue;
+      const act = String(item.action || "");
+      let res = null;
+      if (act === "farm") {
+        res = applyHumanAction(w, human, { action: "farm" });
+      } else if (act === "gather") {
+        const rk = ["crops", "wood", "stone", "herbs"].includes(String(item.resource))
+          ? (item.resource as "crops" | "wood" | "stone" | "herbs")
+          : "crops";
+        res = applyHumanAction(w, human, { action: "gather", kind: rk });
+      } else if (act === "build") {
+        res = applyHumanAction(
+          w,
+          human,
+          activeBuild ? { action: "build", buildingId: activeBuild.id } : { action: "build" },
+        );
+      } else if (act === "guard") {
+        res = applyHumanAction(w, human, { action: "guard" });
+      } else if (act === "socialize") {
+        res = applyHumanAction(w, human, { action: "socialize" });
+      }
+      const thought = typeof item.thought === "string" ? check(item.thought) : undefined;
+      if (thought) {
+        human.thought = thought;
+        human.thoughtAt = w.time;
+        humanNote(w, human, thought, "thought");
+      }
+      if (res?.ok || thought) {
+        applied++;
+        const summary = res?.ok
+          ? `${act}${act === "gather" && item.resource ? " " + item.resource : act === "build" && activeBuild ? " " + activeBuild.name : ""}`
+          : "thought";
+        this.pushRecord({
+          id: human.id,
+          who: human.name,
+          kind: `Villager · ${human.role}`,
+          provider: spec.id,
+          model: spec.model,
+          summary,
+          at: w.time,
+        });
+      }
+    }
+
+    if (!applied) return false;
+    this.villageTurns++;
     this.failures = 0;
     this.lastAt = w.time;
     this.lastProvider = spec.id;
