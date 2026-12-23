@@ -530,41 +530,46 @@ export function drawVillage(
       const cropIdx = Number(node.id.split("-")[1] ?? 1) - 1;
       const isFruit = node.variety === "fruit" || cropIdx >= 4;
       if (isFruit) {
-        // Orchard fruit bush / dwarf fruit tree plot inside Edge Gardens
-        b.add("round", season === 3 ? "#5a534a" : "#4a3622", 0, 0.08, 0, 1.55, 0.16, 1.45);
-        for (const [cx, cz] of [[-0.68, -0.58], [0.68, -0.58], [-0.68, 0.58], [0.68, 0.58]]) {
-          b.add("stem", timberDark, cx, 0.18, cz, 0.06, 0.36, 0.06);
+        // Orchard fruit bush / dwarf fruit tree plot inside Edge Gardens (round/ball use radius in units)
+        b.add("round", season === 3 ? "#5a534a" : "#4a3622", 0, 0.06, 0, 0.85, 0.08, 0.8);
+        for (const [cx, cz] of [[-0.64, -0.56], [0.64, -0.56], [-0.64, 0.56], [0.64, 0.56]]) {
+          b.add("stem", timberDark, cx, 0.16, cz, 0.05, 0.32, 0.05);
         }
         if (node.amount === 0 && node.regrowAt > 0) {
-          b.add("ball", "#7f9c54", 0, 0.22, 0, 0.16, 0.14, 0.16);
+          b.add("ball", "#7f9c54", 0, 0.18, 0, 0.1, 0.09, 0.1);
         } else if (node.amount > 0) {
-          const trunkH = 0.45 + 0.55 * ratio;
-          b.add("stem", timberDark, 0, trunkH * 0.5, 0, 0.14, trunkH, 0.14);
-          const sway = Math.sin(t * 1.6 + node.at.x) * 0.03;
-          const bushR = 0.42 + 0.46 * ratio;
-          const cy = trunkH + bushR * 0.45;
-          const rOut = bushR * 0.62;
+          const trunkH = 0.42 + 0.44 * ratio;
+          b.add("stem", timberDark, 0, trunkH * 0.5, 0, 0.11, trunkH, 0.11);
+          const sway = Math.sin(t * 1.6 + node.at.x) * 0.025;
+          const bushR = 0.34 + 0.24 * ratio;
+          const cy = trunkH + bushR * 0.55;
+          const rOut = bushR * 1.04;
           const leafC = node.amount >= node.max ? "#3f8737" : cropInfo.sproutColor;
-          b.add("round", leafC, sway, cy, 0, bushR * 1.2, bushR * 0.92, bushR * 1.15);
-          b.add("ball", "#579e43", -0.22 + sway, trunkH + bushR * 0.72, 0.16, bushR * 0.72, bushR * 0.65, bushR * 0.72);
+          b.add("round", leafC, sway, cy, 0, bushR * 1.05, bushR * 0.85, bushR * 1.02);
+          b.add("ball", "#579e43", -0.14 + sway, cy + bushR * 0.32, 0.1, bushR * 0.65, bushR * 0.58, bushR * 0.65);
           if (node.amount >= 2 && node.amount < 4) {
-            for (const [bx, by, bz] of [[-rOut * 0.85, cy + 0.08, rOut * 0.55], [rOut * 0.85, cy + 0.12, -rOut * 0.45], [0, cy + bushR * 0.3, rOut * 0.82]]) {
-              b.add("ball", "#fff1de", bx + sway, by, bz, 0.1, 0.1, 0.1);
+            for (const [bx, by, bz] of [
+              [-rOut * 0.85, cy + bushR * 0.1, rOut * 0.55],
+              [rOut * 0.85, cy + bushR * 0.15, -rOut * 0.45],
+              [0, cy + bushR * 0.36, rOut * 0.86],
+              [rOut * 0.55, cy - bushR * 0.1, rOut * 0.78],
+            ]) {
+              b.add("ball", "#fff1de", bx + sway, by, bz, 0.075, 0.075, 0.075);
             }
           }
           if (node.amount >= 3) {
             const fruits = node.amount >= node.max ? 6 : node.amount >= 4 ? 5 : 3;
             const spots: [number, number, number][] = [
-              [-rOut, cy - bushR * 0.08, rOut * 0.48],
-              [rOut, cy + bushR * 0.05, rOut * 0.46],
-              [0, cy + bushR * 0.14, rOut * 0.96],
-              [-rOut * 0.74, cy + bushR * 0.12, -rOut * 0.72],
-              [rOut * 0.74, cy - bushR * 0.06, -rOut * 0.72],
-              [0, cy - bushR * 0.12, -rOut * 0.96],
+              [-rOut * 0.92, cy - bushR * 0.1, rOut * 0.48],
+              [rOut * 0.92, cy + bushR * 0.06, rOut * 0.46],
+              [0, cy + bushR * 0.14, rOut],
+              [-rOut * 0.72, cy + bushR * 0.14, -rOut * 0.72],
+              [rOut * 0.72, cy - bushR * 0.08, -rOut * 0.72],
+              [0, cy - bushR * 0.12, -rOut],
             ];
             for (let f = 0; f < fruits; f++) {
               const [fxp, fyp, fzp] = spots[f]!;
-              b.add("ball", cropInfo.fruitColor, fxp + sway, fyp, fzp, 0.16, 0.16, 0.16);
+              b.add("ball", cropInfo.fruitColor, fxp + sway, fyp, fzp, 0.11, 0.11, 0.11);
             }
           }
         }
