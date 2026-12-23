@@ -27,9 +27,18 @@ import {
   villagePlaces,
   villageStockCaps,
   type ResourceKind,
+  type VillageBuilding,
   type VillagePlaceId,
   type VillageState,
 } from "./village";
+
+export function buildStepNeed(b: VillageBuilding) {
+  if (b.built) return { needWood: 1, needStone: 1 };
+  const nextPct = Math.min(100, b.progress + 2) / 100;
+  const needWood = (b.woodDone ?? 0) < Math.ceil((b.woodNeed ?? 24) * nextPct) ? 1 : 0;
+  const needStone = (b.stoneDone ?? 0) < Math.ceil((b.stoneNeed ?? 12) * nextPct) ? 1 : 0;
+  return { needWood, needStone };
+}
 import type { Outcome } from "./actions";
 import type { Animal, Entry, World } from "./sim";
 
@@ -770,12 +779,13 @@ export function applyHumanAction(
           "Every building in Timberedge is already sound.",
           `${h.name} checked the village walls and found nothing needing repair.`,
         );
-      if (w.village.stock.wood < 2 || w.village.stock.stone < 1)
+      const stepNeed = buildStepNeed(target);
+      if (w.village.stock.wood < stepNeed.needWood || w.village.stock.stone < stepNeed.needStone)
         return refuseHuman(
           w,
           h,
-          "Need at least 2 wood and 1 stone to build or repair.",
-          `${h.name} checked Timber Yard and found too little timber and stone.`,
+          `Need ${stepNeed.needWood} wood and ${stepNeed.needStone} stone to keep building.`,
+          `${h.name} checked Timber Yard and saw supplies running short for ${target.name}.`,
         );
       const standAt = workStandSpot(target.at, 2.35, h);
       if (dist(h, target.at) > 3.2 || dist(h, target.at) < 1.6) {
@@ -787,7 +797,7 @@ export function applyHumanAction(
           w,
           h,
           "build",
-          40,
+          55,
           "Building",
           (target.built ? "Repairing " : "Building ") + target.name,
           { buildingId: target.id, progressed: 0 },
@@ -979,39 +989,42 @@ function completeHumanPlan(
           `${h.name} paused construction while the rain pours.`,
         );
       const b = plan.buildingId ? buildingById(v, plan.buildingId) : undefined;
-      if (b && v.stock.wood >= 2 && v.stock.stone >= 1) {
-        v.stock.wood -= 2;
-        v.stock.stone -= 1;
-        if (!b.built) {
-          const already = plan.progressed ?? 0;
-          const finishStep = Math.max(4, 25 - already);
-          b.woodDone = Math.min(b.woodNeed ?? 8, (b.woodDone ?? 0) + 2);
-          b.stoneDone = Math.min(b.stoneNeed ?? 4, (b.stoneDone ?? 0) + 1);
-          b.progress = Math.min(100, b.progress + finishStep);
-          b.hp = b.progress;
-          if (b.progress >= 100) {
-            b.built = true;
-            b.progress = 100;
-            b.hp = 100;
-            b.shelter = b.kind !== "hearth";
-            b.woodDone = b.woodNeed ?? 8;
-            b.stoneDone = b.stoneNeed ?? 4;
-            h.thought = `${b.name} is standing!`;
-            h.thoughtAt = w.time;
-            humanFeedNote(w, h, `Finished building ${b.name} in ${v.name}!`);
-            const next = maybeSurveyNextBuilding(v, w.humans.filter(liveHuman).length);
-            if (next) {
-              humanFeedNote(w, h, `Staked out ground for ${next.name} in ${v.name}.`);
+      if (b) {
+        const { needWood, needStone } = buildStepNeed(b);
+        if (v.stock.wood >= needWood && v.stock.stone >= needStone) {
+          v.stock.wood -= needWood;
+          v.stock.stone -= needStone;
+          if (!b.built) {
+            const already = plan.progressed ?? 0;
+            const finishStep = Math.max(1, 2 - already);
+            b.woodDone = Math.min(b.woodNeed ?? 24, (b.woodDone ?? 0) + needWood);
+            b.stoneDone = Math.min(b.stoneNeed ?? 12, (b.stoneDone ?? 0) + needStone);
+            b.progress = Math.min(100, b.progress + finishStep);
+            b.hp = b.progress;
+            if (b.progress >= 100) {
+              b.built = true;
+              b.progress = 100;
+              b.hp = 100;
+              b.shelter = b.kind !== "hearth";
+              b.woodDone = b.woodNeed ?? 24;
+              b.stoneDone = b.stoneNeed ?? 12;
+              h.thought = `${b.name} is standing!`;
+              h.thoughtAt = w.time;
+              humanFeedNote(w, h, `Finished building ${b.name} in ${v.name}!`);
+              const next = maybeSurveyNextBuilding(v, w.humans.filter(liveHuman).length);
+              if (next) {
+                humanFeedNote(w, h, `Staked out ground for ${next.name} in ${v.name}.`);
+              }
+              lifted = true;
+            } else {
+              humanNote(w, h, `${h.name} worked on ${b.name} (${Math.round(b.progress)}%).`);
             }
-            lifted = true;
           } else {
-            humanNote(w, h, `${h.name} worked on ${b.name} (${Math.round(b.progress)}%).`);
+            b.hp = Math.min(b.maxHp, b.hp + 20);
+            humanNote(w, h, `${h.name} repaired storm wear on ${b.name}.`);
           }
-        } else {
-          b.hp = Math.min(b.maxHp, b.hp + 28);
-          humanNote(w, h, `${h.name} repaired storm wear on ${b.name}.`);
+          boost("Curiosity", 10);
         }
-        boost("Curiosity", 10);
       }
       break;
     }
@@ -1245,7 +1258,7 @@ export function humanDecide(
         build: [
           "Building",
           "Working on " + (buildingById(w.village, plan.buildingId ?? "")?.name ?? "village"),
-          40,
+          55,
         ],
         guard: ["Guarding", "Keeping watch at Forest Gate", 180],
         socialize: ["Socializing", "Talking at Hearth Square", 150],
@@ -1282,11 +1295,13 @@ export function humanDecide(
         if (plan.action === "build" && plan.buildingId) {
           const b = buildingById(w.village, plan.buildingId);
           const doneSoFar = plan.progressed ?? 0;
-          if (b && !b.built && doneSoFar < 18) {
-            const tickStep = Math.min(6, 18 - doneSoFar);
-            b.progress = Math.min(98, Math.round(b.progress + tickStep));
-            b.hp = b.progress;
-            plan.progressed = doneSoFar + tickStep;
+          if (b && !b.built && doneSoFar < 1) {
+            const { needWood, needStone } = buildStepNeed(b);
+            if (w.village.stock.wood >= needWood && w.village.stock.stone >= needStone) {
+              b.progress = Math.min(99, Math.round(b.progress + 1));
+              b.hp = b.progress;
+              plan.progressed = 1;
+            }
           }
           if (b) facePoint(h, b.at);
         }
@@ -1399,12 +1414,13 @@ export function humanDecide(
     v.buildings.find((b) => !b.built) ??
     maybeSurveyNextBuilding(v, livingHumansCount) ??
     v.buildings.find((b) => b.built && b.hp < 55);
+  const buildStep = needsBuild ? buildStepNeed(needsBuild) : { needWood: 1, needStone: 1 };
   if (
     needsBuild &&
-    v.stock.wood >= 2 &&
-    v.stock.stone >= 1 &&
+    v.stock.wood >= buildStep.needWood &&
+    v.stock.stone >= buildStep.needStone &&
     (h.role === "builder" ||
-      (!needsBuild.built && activeBuilders < 2 && h.role !== "hunter" && h.role !== "watcher" && u(1) < 0.42)) &&
+      (!needsBuild.built && activeBuilders < 2 && h.role !== "hunter" && h.role !== "watcher" && u(1) < 0.28)) &&
     !humanYoung(h, w.time)
   ) {
     if (applyHumanAction(w, h, { action: "build", buildingId: needsBuild.id }).ok) return;

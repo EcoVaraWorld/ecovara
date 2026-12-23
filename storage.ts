@@ -56,7 +56,7 @@ export class Store {
     const row = this.db.prepare("select json from state where id=1").get();
     if (!row) return create(seed, origin);
     const s = JSON.parse(String(row.json));
-    if (s.version !== 1 && s.version !== 2)
+    if (s.version !== 1 && s.version !== 2 && s.version !== 3)
       throw Error("Unrecognized world version. Save left intact.");
     const w = hydrate(s);
     if (!w.feed.length) {

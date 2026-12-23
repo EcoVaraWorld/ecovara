@@ -445,6 +445,7 @@ function durationText(seconds: number) {
   return h ? `${h}h ${m}m` : `${m}m`;
 }
 function buildingStage(b: VillageBuilding) {
+  if (b.kind === "hearth") return "Open campfire";
   if (b.built) return `${Math.round(b.hp)}% sound`;
   const pct = Math.round(b.progress);
   if (pct < 15) return `Staked · ${pct}%`;
@@ -742,7 +743,9 @@ function Details({
         )}
         {tab === "Village" && data.village && (() => {
           const v = data.village;
-          const builtCount = v.buildings.filter((b) => b.built).length;
+          const structures = v.buildings.filter((b) => b.kind !== "hearth");
+          const builtCount = structures.filter((b) => b.built).length;
+          const totalBuildings = structures.length;
           const crops = v.nodes.filter((n) => n.kind === "crops");
           const ripeCrops = crops.filter((n) => n.amount >= n.max).length;
           const treesStanding = v.nodes.filter((n) => n.kind === "wood" && n.amount >= 4).length;
@@ -754,7 +757,7 @@ function Details({
             <>
               <p>
                 <strong>{v.name}</strong> at the eastern forest edge ·{" "}
-                {v.population} villagers · {builtCount}/{v.buildings.length} built ·{" "}
+                {v.population} villagers · {builtCount}/{totalBuildings} built ·{" "}
                 {v.guarded ? "Gate guarded" : "Gate unguarded"}
               </p>
               <button className="row" onClick={() => go(v.center)}>
@@ -825,7 +828,7 @@ function Details({
                   </div>
                 </>
               )}
-              <h4>Buildings ({builtCount}/{v.buildings.length})</h4>
+              <h4>Buildings ({builtCount}/{totalBuildings})</h4>
               {sortedBuildings.map((b) => (
                 <button key={b.id} className="row build-row" onClick={() => inspectBuilding(b.id)}>
                   <div className="build-meta">
@@ -1484,7 +1487,7 @@ function App() {
               <Home size={14} />
               <span>
                 {data.village.name} ·{" "}
-                {data.village.buildings.filter((b) => b.built).length}/{data.village.buildings.length} built ·{" "}
+                {data.village.buildings.filter((b) => b.kind !== "hearth" && b.built).length}/{data.village.buildings.filter((b) => b.kind !== "hearth").length} built ·{" "}
                 {data.village.population} villagers
               </span>
             </button>

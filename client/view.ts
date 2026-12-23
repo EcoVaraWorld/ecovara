@@ -1139,8 +1139,9 @@ void main(){
         lastOverviewEmit = ms;
         wasOverview = true;
         const proj = new T.Vector3();
-        const builtCount = (snapshot.village?.buildings ?? []).filter((b) => b.built).length;
-        const totalBuildings = (snapshot.village?.buildings ?? []).length;
+        const structures = (snapshot.village?.buildings ?? []).filter((b) => b.kind !== "hearth");
+        const builtCount = structures.filter((b) => b.built).length;
+        const totalBuildings = structures.length;
         const regionPts: [OverviewMarker["id"], string, string, number, number][] = [
           ["jungle", "Jungle", "26 species · Ember", 0, 10],
           [

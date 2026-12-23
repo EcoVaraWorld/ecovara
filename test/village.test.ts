@@ -129,11 +129,14 @@ test("village economy: gathering, storing, building West Edge Hut and regrowth",
   assert.ok(w.village.stock.wood > woodBeforeStore || w.village.stock.wood >= startWood - 4, "gathered wood stored cleanly at Timber Yard");
   assert.ok(w.events.some((e) => e.id === woodcutter.id && e.text.includes("stored 3 wood")));
 
-  // Pioneer genesis: Hearth Square and North Hearth Hut start built while the rest rise from scratch
-  assert.equal(buildingById(w.village, "hearth")?.built, true);
-  assert.equal(buildingById(w.village, "hut-1")?.built, true);
-  assert.equal(buildingById(w.village, "granary")?.built, false);
-  assert.equal(buildingById(w.village, "hut-4")?.built, false);
+  // Pioneer genesis: Hearth campfire + 1 built house (North Hearth Hut) + 1 freshly staked site (Village Granary at 0%)
+  const fresh = create("ecovara", day + 10 * 3600);
+  assert.equal(buildingById(fresh.village, "hearth")?.built, true);
+  assert.equal(buildingById(fresh.village, "hut-1")?.built, true);
+  assert.equal(fresh.village.buildings.filter((b) => b.kind !== "hearth" && b.built).length, 1);
+  assert.equal(buildingById(fresh.village, "granary")?.built, false);
+  assert.equal(buildingById(fresh.village, "granary")?.progress, 0);
+  assert.equal(buildingById(fresh.village, "hut-2"), undefined);
 
   // Depleted wood trees and crop plots deplete and regrow naturally
   const woodNode = w.village.nodes.find((n) => n.kind === "wood")!;
@@ -146,13 +149,39 @@ test("village economy: gathering, storing, building West Edge Hut and regrowth",
   assert.equal(woodNode.amount, 1);
   assert.equal(cropNode.amount, 1);
 
-  // Builder completes hut-4 (West Edge Hut) from 0% without endlessly looping back onto finished structures
+  // Builder advances Village Granary gradually (+2% per work turn) and stakes East Garden Hut next upon finishing
   const dev = w.humans.find((h) => h.role === "builder")!;
-  const hut4 = buildingById(w.village, "hut-4")!;
-  assert.equal(hut4.built, false);
+  const granary = buildingById(w.village, "granary")!;
+  assert.equal(granary.built, false);
   w.village.stock.wood = 40;
   w.village.stock.stone = 25;
-  for (let pass = 0; pass < 5 && !hut4.built; pass++) {
+  w.weather = 0;
+  dev.plan = null;
+  dev.path = [];
+  dev.carrying = null;
+  dev.cool = {};
+  dev.recent = [];
+  dev.food = 90;
+  dev.water = 90;
+  dev.energy = 90;
+  assert.equal(applyHumanAction(w, dev, { action: "build", buildingId: "granary" }).ok, true);
+  const startPct = granary.progress;
+  const priya = w.humans.find((h) => h.id !== dev.id && h.role === "builder");
+  if (priya) {
+    priya.plan = null;
+    priya.path = [];
+    priya.next = w.time + 500;
+    priya.until = w.time + 500;
+  }
+  let oneShiftGuard = 0;
+  while (dev.plan && oneShiftGuard++ < 350) {
+    w.weather = 0;
+    tick(w);
+  }
+  assert.equal(granary.progress, startPct + 2, "Single work turn advances progress smoothly by 2% instead of jumping 25%");
+
+  for (let pass = 0; pass < 60 && !granary.built; pass++) {
+    w.weather = 0;
     dev.plan = null;
     dev.path = [];
     dev.carrying = null;
@@ -161,25 +190,31 @@ test("village economy: gathering, storing, building West Edge Hut and regrowth",
     dev.food = 90;
     dev.water = 90;
     dev.energy = 90;
-    const b = applyHumanAction(w, dev, { action: "build", buildingId: "hut-4" });
+    const b = applyHumanAction(w, dev, { action: "build", buildingId: "granary" });
     assert.equal(b.ok, true);
     let stepGuard = 0;
-    while (dev.plan && stepGuard++ < 350) tick(w);
+    while (dev.plan && stepGuard++ < 350) {
+      w.weather = 0;
+      tick(w);
+    }
   }
-  assert.equal(hut4.built, true, "West Edge Hut finished building");
-  assert.equal(hut4.progress, 100);
-  const hut4HpAfterFinish = hut4.hp;
-  // Subsequent generic build targets remaining unbuilt buildings, never re-looping hut-4
+  assert.equal(granary.built, true, "Village Granary finished building");
+  assert.equal(granary.progress, 100);
+  const granaryHpAfterFinish = granary.hp;
+  const hut2 = buildingById(w.village, "hut-2");
+  assert.ok(hut2 && !hut2.built && hut2.progress === 0, "East Garden Hut staked out at 0% after Granary finishes");
+  // Subsequent generic build targets newly staked East Garden Hut, never re-looping granary
   dev.plan = null;
   dev.path = [];
   dev.cool = {};
   dev.recent = [];
+  w.weather = 0;
   const nextBuild = applyHumanAction(w, dev, { action: "build" });
   assert.equal(nextBuild.ok, true);
-  assert.notEqual(hPlan(dev)?.buildingId, "hut-4");
-  assert.equal(hut4.hp, hut4HpAfterFinish);
+  assert.equal(hPlan(dev)?.buildingId, "hut-2");
+  assert.equal(granary.hp, granaryHpAfterFinish);
 
-  // Building out every structure triggers dynamic frontier expansion (e.g. River Smokehouse)
+  // Completing active construction triggers next blueprint sequentially (Timber Yard after East Garden Hut)
   for (const b of w.village.buildings) {
     b.built = true;
     b.progress = 100;
@@ -195,8 +230,9 @@ test("village economy: gathering, storing, building West Edge Hut and regrowth",
   dev.energy = 90;
   dev.until = w.time;
   dev.next = w.time;
+  w.weather = 0;
   steps(w, 12);
-  assert.ok(buildingById(w.village, "smokehouse"), "Dynamic frontier building surveyed automatically");
+  assert.ok(buildingById(w.village, "workshop"), "Timber Yard surveyed automatically after East Garden Hut");
 
   // Hunter hunts outside jungle prey -> increments w.stats.hunted & returns food to granary
   const huntWorld = create("ecovara", 11 * 3600);
@@ -307,14 +343,15 @@ test("save/restore determinism, v1->v2 migration, and multi-year village demogra
   steps(w, 150);
   assert.deepEqual(snapshot(restored), snapshot(w));
 
-  // Verify legacy v1 save without village/humans hydrates cleanly
+  // Verify legacy v1 save and speedy v2 save reset cleanly to 1-house v3 while keeping Jungle & Day intact
   const legacy = JSON.parse(JSON.stringify(create("ecovara", 0))) as Record<string, unknown>;
   legacy.version = 1;
   delete legacy.village;
   delete legacy.humans;
   const migrated = hydrate(legacy as unknown as World);
-  assert.equal(migrated.version, 2);
+  assert.equal(migrated.version, 3);
   assert.equal(migrated.village.name, "Timberedge");
+  assert.equal(migrated.village.buildings.filter((b) => b.kind !== "hearth" && b.built).length, 1);
   assert.equal(migrated.humans.length, 10);
   const ids = new Set([
     ...migrated.animals.map((a) => a.id),
@@ -322,11 +359,21 @@ test("save/restore determinism, v1->v2 migration, and multi-year village demogra
   ]);
   assert.equal(ids.size, migrated.animals.length + migrated.humans.length);
 
-  // Save migrated v1->v2 in SQLite and reload
+  // Save migrated v1->v3 and old fast-built v2->v3 in SQLite and verify village starts from 1 house
   store.db.prepare("INSERT OR REPLACE INTO state VALUES(1,?)").run(JSON.stringify(legacy));
   const loadedLegacy = store.load("ecovara", 0);
-  assert.equal(loadedLegacy.version, 2);
+  assert.equal(loadedLegacy.version, 3);
   assert.equal(loadedLegacy.humans.length, 10);
+
+  const speedyV2 = create("ecovara", 0);
+  speedyV2.version = 2;
+  for (const b of speedyV2.village.buildings) {
+    b.built = true;
+    b.progress = 100;
+  }
+  const upgradedV3 = hydrate(speedyV2);
+  assert.equal(upgradedV3.version, 3);
+  assert.equal(upgradedV3.village.buildings.filter((b) => b.kind !== "hearth" && b.built).length, 1);
   store.db.close();
 
   // Multi-year human demography keeps population bounded and healthy, recording births, marriages & deaths

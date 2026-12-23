@@ -162,7 +162,7 @@ export type HistoryPoint = {
   note?: string;
 };
 export type World = {
-  version: 1 | 2;
+  version: 1 | 2 | 3;
   seed: string;
   time: number;
   origin: number;
@@ -344,7 +344,7 @@ function seedBamboo(w: World) {
 export function create(seed: string, origin: number) {
   const w: World = {
     seed,
-    version: 2,
+    version: 3,
     origin,
     time: 0,
     nextId: 1,
@@ -1913,6 +1913,26 @@ export function hydrate(w: World) {
   if (!w.village || !Array.isArray(w.village.buildings)) {
     w.village = createVillage(w.seed);
   }
+  if (!Array.isArray(w.humans)) {
+    w.humans = [];
+    createHumans(w);
+  }
+  if ((w.version ?? 1) < 3) {
+    // Restart Timberedge Village from 1 house + campfire while keeping all Jungle wildlife & Day progress intact
+    const resetVillage = createVillage(w.seed);
+    if (w.village.demographics) resetVillage.demographics = w.village.demographics;
+    w.village = resetVillage;
+    for (const h of w.humans) {
+      if (h.dead === undefined) {
+        h.carrying = null;
+        h.plan = null;
+        h.path = [];
+        h.cool = {};
+        h.act = "Resting";
+        h.doing = "Settling in Timberedge";
+      }
+    }
+  }
   if (!Array.isArray(w.village.inventions)) w.village.inventions = [];
   if (!w.village.demographics) {
     w.village.demographics = {
@@ -1923,10 +1943,6 @@ export function hydrate(w: World) {
       ),
     };
   }
-  if (!Array.isArray(w.humans)) {
-    w.humans = [];
-    createHumans(w);
-  }
   for (const h of w.humans) {
     if (!h.cool || typeof h.cool !== "object") h.cool = {};
     if (!Array.isArray(h.recent)) h.recent = [];
@@ -1936,6 +1952,6 @@ export function hydrate(w: World) {
     if (h.plan === undefined) h.plan = null;
     if (h.carrying === undefined) h.carrying = null;
   }
-  w.version = 2;
+  w.version = 3;
   return w;
 }
