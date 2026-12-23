@@ -70,6 +70,8 @@ try {
   await page.getByRole("button", { name: "Timberedge details" }).click();
   const villageDialog = page.getByRole("dialog", { name: "Village" });
   await villageDialog.getByText("Timberedge", { exact: true }).waitFor();
+  await villageDialog.getByText("Population", { exact: true }).waitFor();
+  await villageDialog.locator(".demo-pill").filter({ hasText: "Women" }).waitFor();
   await villageDialog.locator(".build-row").filter({ hasText: "Village Granary" }).click();
   await page.locator(".building-inspector").getByText("Village Granary").waitFor();
   await page.getByRole("button", { name: "Close building inspector" }).click();

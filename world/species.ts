@@ -62,11 +62,12 @@ export const canHunt = (k: Kind, b: Kind) => {
     b !== "Turtle"
   );
 };
+export const seasonDuration = 4 * 3600;
 export const seasons = [
-  "Cool season",
-  "Dry season",
-  "Monsoon",
-  "Retreating rains",
+  "Summer",
+  "Rainy",
+  "Autumn",
+  "Winter",
 ];
 export const weatherNames = [
   "Clear",

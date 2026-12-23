@@ -65,7 +65,7 @@ import {
 import type { Animal, Snapshot, Entry, Visible, VisibleHuman } from "../world/sim";
 import { places } from "../world/places";
 import type { VillageBuilding } from "../world/village";
-import { villagePlaceList, villagePlaces } from "../world/village";
+import { cropSeasonInfo, villagePlaceList, villagePlaces } from "../world/village";
 import { ambience } from "./sound";
 type AiStatus = {
   active: boolean;
@@ -430,6 +430,20 @@ function MapView({
     </>
   );
 }
+function humanLifeStage(a: VisibleHuman, t: number) {
+  if (a.stage) return a.stage;
+  const elapsed = Math.max(0, t - a.born);
+  if (elapsed < year) return "Newborn";
+  if (elapsed < 14 * year) return "Young";
+  if (elapsed >= 55 * year) return "Elder";
+  return "Adult";
+}
+function durationText(seconds: number) {
+  const s = Math.max(0, Math.round(seconds));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  return h ? `${h}h ${m}m` : `${m}m`;
+}
 function buildingStage(b: VillageBuilding) {
   if (b.built) return `${Math.round(b.hp)}% sound`;
   const pct = Math.round(b.progress);
@@ -517,7 +531,7 @@ function Details({
             <Portrait a={person} />
             <div>
               <h3>{person.name}</h3>
-              {isHuman(person) ? subjectKind(person) : `${person.kind} · ${lifeStage(person, data.time)}`} · {age(person, data.time)}
+              {isHuman(person) ? `${subjectKind(person)} · ${humanLifeStage(person, data.time)}` : `${person.kind} · ${lifeStage(person, data.time)}`} · {age(person, data.time)}
             </div>
           </div>
         )}
@@ -734,6 +748,8 @@ function Details({
           const treesStanding = v.nodes.filter((n) => n.kind === "wood" && n.amount >= 4).length;
           const totalTrees = v.nodes.filter((n) => n.kind === "wood").length;
           const sortedBuildings = [...v.buildings].sort((x, y) => Number(x.built) - Number(y.built));
+          const stats = v.stats;
+          const seasonCrop = cropSeasonInfo(data.season);
           return (
             <>
               <p>
@@ -747,8 +763,36 @@ function Details({
                 <ChevronRight />
               </button>
               <p className="muted">
-                {treesStanding}/{totalTrees} timber trees standing · {ripeCrops}/{crops.length} crop plots ripe
+                {treesStanding}/{totalTrees} timber trees standing · {ripeCrops}/{crops.length} {seasonCrop.name} plots ripe ({seasons[data.season]})
               </p>
+              {stats && (
+                <>
+                  <h4>Population</h4>
+                  <div className="demo-grid">
+                    {(
+                      [
+                        ["Total", stats.total],
+                        ["Men", stats.men],
+                        ["Women", stats.women],
+                        ["Newborn", stats.newborn],
+                        ["Young", stats.young],
+                        ["Adults", stats.adult],
+                        ["Elders", stats.elder],
+                        ["Married", stats.married],
+                        ["Ill", stats.ill],
+                      ] as const
+                    ).map(([label, val]) => (
+                      <div key={label} className="demo-pill">
+                        <span>{label}</span>
+                        <strong>{val}</strong>
+                      </div>
+                    ))}
+                  </div>
+                  <p className="muted">
+                    Lifetime: {stats.births} births · {stats.marriages} marriages · {stats.deaths} passed
+                  </p>
+                </>
+              )}
               <h4>Stores</h4>
               <div className="stock-grid">
                 {(
@@ -768,6 +812,19 @@ function Details({
                   </div>
                 ))}
               </div>
+              {!!v.inventions?.length && (
+                <>
+                  <h4>Inventions ({v.inventions.length})</h4>
+                  <div className="invention-list">
+                    {v.inventions.map((inv) => (
+                      <div key={inv.id} className="invention-card">
+                        <strong>{inv.name}</strong>
+                        <small>{inv.effect} · by {inv.by}</small>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
               <h4>Buildings ({builtCount}/{v.buildings.length})</h4>
               {sortedBuildings.map((b) => (
                 <button key={b.id} className="row build-row" onClick={() => inspectBuilding(b.id)}>
@@ -791,7 +848,7 @@ function Details({
                   onClick={() => select(h.id)}
                 >
                   <span>
-                    {h.name} · <small>{h.role}</small>
+                    {h.name} · <small>{h.female ? "F" : "M"} · {humanLifeStage(h, data.time)} · {h.role}</small>
                   </span>
                   <small>{h.doing || h.act}</small>
                   {a.id === h.id ? <Check /> : <ChevronRight />}
@@ -1067,6 +1124,12 @@ function Details({
               {data.part} · Day {data.day} ·{" "}
               {seasons[data.season]} · {weatherNames[data.weather]}
             </p>
+            {data.seasonNextIn != null && (
+              <p>
+                Next season ({data.seasonNextName ?? seasons[(data.season + 1) % 4]}) in{" "}
+                {durationText(data.seasonNextIn)} · 4 real hours per season
+              </p>
+            )}
             <p>
               Moon: {data.moon.name} ·{" "}
               {Math.round(data.moon.illumination * 100)}% lit
@@ -1403,7 +1466,7 @@ function App() {
               <i />
               Day {data.day}
               <i />
-              {weatherNames[data.weather]}
+              {seasons[data.season]} · {weatherNames[data.weather]}
             </Button>
           </div>
           <div className="daypart glass">

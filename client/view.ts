@@ -218,29 +218,44 @@ void main(){
   leaves.frustumCulled = false;
   leaves.visible = false;
   scene.add(leaves);
-  function updateLeaves(t: number, weather: number, at: T.Vector3) {
-    const force = weather === 4 ? 1 : weather === 3 ? 0.62 : weather === 1 ? 0.5 : 0;
+  function updateLeaves(t: number, weather: number, season: number, at: T.Vector3) {
+    const autumn = season === 2;
+    const winter = season === 3;
+    const force =
+      weather === 4
+        ? 1
+        : weather === 3
+          ? 0.62
+          : weather === 1
+            ? 0.55
+            : autumn
+              ? 0.45
+              : winter
+                ? 0.38
+                : 0;
     leaves.visible = force > 0;
     if (!force) return;
-    const n = weather === 4 ? LEAF_MAX : Math.floor(LEAF_MAX * 0.62),
+    leafMat.color.set(winter ? "#e6f2fa" : autumn ? "#dd8428" : "#9bc653");
+    const n = weather === 4 || autumn ? LEAF_MAX : Math.floor(LEAF_MAX * 0.62),
       box = 32,
-      speed = 1.8 + force * 5.2;
+      speed = (winter ? 0.9 : 1.8) + force * (winter ? 2.1 : 5.2);
     for (let i = 0; i < n; i++) {
       const k = i * 4,
         o = i * 3,
         x = at.x + ((leafSeed[k] * box + t * speed * 0.94) % box) - box / 2,
         z = at.z + ((leafSeed[k + 1] * box + t * speed * 0.34) % box) - box / 2;
       leafPos[o] = x;
-      leafPos[o + 1] =
-        at.y -
-        0.8 +
-        leafSeed[k + 2] * 7 +
-        Math.sin(t * (1.4 + leafSeed[k + 3] * 2) + i) * 0.9;
+      leafPos[o + 1] = winter
+        ? at.y + 6 - ((t * 1.15 + leafSeed[k + 2] * 7) % 7.2)
+        : at.y -
+          0.8 +
+          leafSeed[k + 2] * 7 +
+          Math.sin(t * (1.4 + leafSeed[k + 3] * 2) + i) * 0.9;
       leafPos[o + 2] = z;
     }
     leafGeo.setDrawRange(0, n);
     leafAttr.needsUpdate = true;
-    leafMat.size = 0.11 + force * 0.06;
+    leafMat.size = (winter ? 0.14 : 0.11) + force * 0.06;
   }
   const updateForest = forest(scene),
     updateWater = water(scene);
@@ -572,16 +587,22 @@ void main(){
     cameraFocus.copy(look);
     const dayFog = [
       "#b2dfd9",
+      "#9db7bf",
+      "#e2c8a2",
+      "#cfe0ec",
+    ][snapshot.season] ?? "#b2dfd9";
+    const weatherFog = [
+      dayFog,
       "#b6dde2",
       "#d6e8e3",
       "#8ea5b0",
       "#5e6c7a",
       "#f1d5a4",
-    ][weather] ?? "#b2dfd9";
+    ][weather] ?? dayFog;
     fog.color
       .set("#070f1e")
-      .lerp(new T.Color(dayFog), clamp(light * 1.2))
-      .lerp(new T.Color("#ffb178"), warm * 0.42)
+      .lerp(new T.Color(weather === 0 ? dayFog : weatherFog), clamp(light * 1.2))
+      .lerp(new T.Color(snapshot.season === 2 ? "#ffa55e" : "#ffb178"), warm * 0.42 + (snapshot.season === 2 ? 0.08 : 0))
       .lerp(new T.Color("#dbe8ff"), clamp(flash * 0.5));
     fog.density =
       ((stormW ? 0.047 : rainW ? 0.04 : mistW ? 0.064 : heatW ? 0.02 : 0.022) +
@@ -621,10 +642,19 @@ void main(){
     );
     sun.color
       .set("#7f9fe0")
-      .lerp(new T.Color("#fff3ca"), clamp(light * 1.15 + warm * 0.5));
+      .lerp(
+        new T.Color(
+          snapshot.season === 3
+            ? "#ddeeff"
+            : snapshot.season === 2
+              ? "#ffdb9c"
+              : "#fff3ca",
+        ),
+        clamp(light * 1.15 + warm * 0.5),
+      );
     sun.position.copy(look).add(sunOff);
     sun.target.position.copy(look);
-    sun.intensity = 0.16 + light * 2.5 + warm * 0.4 + flash * 3.2;
+    sun.intensity = (snapshot.season === 3 ? 0.85 : 1) * (0.16 + light * 2.5 + warm * 0.4) + flash * 3.2;
     sun.castShadow = zoom < 30 && !compact;
     skyMat.uniforms.sunDir.value.copy(sunOff).normalize();
     hemi.intensity = 0.24 + light * 1.58 + flash * 1.8;
@@ -638,7 +668,7 @@ void main(){
     updateForest(t, camera, weather, snapshot.season, compact);
     updateWater(t, level, 0.1 + 0.9 * light + flash * 0.25);
     updateRain(t, weather, look, flash);
-    updateLeaves(t, weather, look);
+    updateLeaves(t, weather, snapshot.season, look);
     hearthLight.intensity = 0.6 + (1 - daylight) * 5.2;
     animals.reset();
     humans.reset();
@@ -650,7 +680,7 @@ void main(){
     buildingHits.length = 0;
     const screen = new T.Vector3();
     if (snapshot.village) {
-      drawVillage(villageBatch, fx, snapshot.village, t, daylight, selectedBuildingId);
+      drawVillage(villageBatch, fx, snapshot.village, t, daylight, snapshot.season, selectedBuildingId);
       for (const bld of snapshot.village.buildings) {
         const by = ground(bld.at.x, bld.at.z);
         const distance = screen.set(bld.at.x, by + 1.1, bld.at.z).distanceTo(camera.position);

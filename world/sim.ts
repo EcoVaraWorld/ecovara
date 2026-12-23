@@ -22,6 +22,8 @@ import {
   day,
   kinds,
   names,
+  seasonDuration,
+  seasons,
   weatherNames,
   year,
   type Action,
@@ -44,10 +46,13 @@ import {
 import {
   createHumans,
   dieHuman,
+  humanDemographyStats,
   humanDecide,
   humanMood,
   humanPopulation,
+  humanPulse,
   humanSettle,
+  humanStage,
   type Human,
 } from "./human";
 export type WildlifeGoal =
@@ -412,21 +417,21 @@ function recordHistory(w: World, noteText?: string) {
 }
 export function climate(w: World) {
   const t = w.time + w.origin,
-    d = Math.floor(t / day) % 365,
     h = hour(w),
-    // Weather turns over every eight minutes so a sitting can watch fronts pass.
+    // Weather turns over every eight minutes; 4 real hours = 1 ECOVARA season (Summer/Rainy/Autumn/Winter).
     v = hash(w.seed, "weather", Math.floor(t / 480));
-  w.season = d < 75 ? 0 : d < 155 ? 1 : d < 275 ? 2 : 3;
-  const rain = [0.26, 0.12, 0.58, 0.36][w.season];
-  w.weather = v < rain * 0.2
+  w.season = Math.floor(t / seasonDuration) % 4;
+  const rain = [0.16, 0.64, 0.28, 0.22][w.season];
+  w.weather =
+    v < rain * 0.22
       ? 4
       : v < rain
         ? 3
-        : h < 8 && v < rain + 0.2
+        : (h < 8 || w.season === 3) && v < rain + 0.22
           ? 2
-          : w.season === 1 && h > 11 && h < 16
+          : w.season === 0 && h > 10 && h < 17 && v < 0.72
             ? 5
-            : v > 0.66
+            : v > (w.season === 2 ? 0.52 : 0.68)
               ? 1
               : 0;
 }
@@ -518,7 +523,7 @@ export function finishMeal(w: World, a: Animal) {
   a.food = clamp(a.food + 49, 0, 100);
   a.learned = spot(a);
   const baseHours =
-    w.season === 1 ? 11 : w.season === 2 ? 3.5 : w.season === 0 ? 5 : 6.5;
+    w.season === 3 ? 11 : w.season === 1 ? 3.5 : w.season === 0 ? 5 : 6.5;
   const weatherScale =
     w.weather === 4
       ? 0.65
@@ -1576,7 +1581,10 @@ export function tick(w: World) {
     villageEnvTick(w.village, w.weather, w.season, w.time);
   }
   if ((w.time + w.origin) % day === 0) population(w);
-  else if (w.time % 180 === 0) ecoPulse(w);
+  else if (w.time % 180 === 0) {
+    ecoPulse(w);
+    if (w.time % 900 === 0) humanPulse(w);
+  }
   const cells = new Map<number, Animal[]>();
   const counts = new Map<Kind, number>();
   for (const k of names) counts.set(k, 0);
@@ -1643,6 +1651,8 @@ export function snapshot(w: World) {
     weather: w.weather,
     level: w.level,
     season: w.season,
+    seasonNextIn: seasonDuration - (((clock % seasonDuration) + seasonDuration) % seasonDuration),
+    seasonNextName: seasons[(w.season + 1) % 4],
     fox: w.fox,
     part: part(clock),
     sleepLeft: sl ? sl.left : 0,
@@ -1722,6 +1732,7 @@ export function snapshot(w: World) {
           ...h,
           x: h.x || 0,
           z: h.z || 0,
+          stage: humanStage(human, w.time),
           moving: path.length > 0,
           needs: {
             Belly: Math.round(h.food),
@@ -1743,6 +1754,8 @@ export function snapshot(w: World) {
       caps: villageStockCaps(w.village),
       buildings: w.village.buildings.map((b) => ({ ...b })),
       nodes: w.village.nodes.map((n) => ({ ...n })),
+      inventions: (w.village.inventions ?? []).map((inv) => ({ ...inv })),
+      stats: humanDemographyStats(w),
       guarded: isGuarded(w.village, w.time),
     },
     fruit: w.food
@@ -1899,6 +1912,16 @@ export function hydrate(w: World) {
   }
   if (!w.village || !Array.isArray(w.village.buildings)) {
     w.village = createVillage(w.seed);
+  }
+  if (!Array.isArray(w.village.inventions)) w.village.inventions = [];
+  if (!w.village.demographics) {
+    w.village.demographics = {
+      births: w.humans.filter((h) => h.parents?.length > 0).length,
+      deaths: w.humans.filter((h) => h.dead !== undefined).length,
+      marriages: Math.floor(
+        w.humans.filter((h) => h.dead === undefined && h.partner !== undefined).length / 2,
+      ),
+    };
   }
   if (!Array.isArray(w.humans)) {
     w.humans = [];

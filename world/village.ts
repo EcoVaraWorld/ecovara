@@ -161,6 +161,20 @@ export type VillageStock = {
   herbs: number;
 };
 
+export type VillageInvention = {
+  id: string;
+  name: string;
+  by: string;
+  at: number;
+  effect: string;
+};
+
+export type VillageDemographics = {
+  births: number;
+  deaths: number;
+  marriages: number;
+};
+
 export type VillageState = {
   name: string;
   center: Point;
@@ -169,7 +183,24 @@ export type VillageState = {
   nodes: ResourceNode[];
   lastRaid: number;
   lastGuard: number;
+  inventions?: VillageInvention[];
+  demographics?: VillageDemographics;
 };
+
+export function cropSeasonInfo(season: number) {
+  // 0 Summer, 1 Rainy, 2 Autumn, 3 Winter
+  if (season === 1)
+    return { name: "Monsoon Taro", yieldMult: 2, regrowHours: 3.5, sproutColor: "#4ca64a", ripeColor: "#89cb4b" };
+  if (season === 2)
+    return { name: "Autumn Squash & Wheat", yieldMult: 3, regrowHours: 6, sproutColor: "#b8963c", ripeColor: "#e28a32" };
+  if (season === 3)
+    return { name: "Frost Turnips", yieldMult: 1, regrowHours: 12, sproutColor: "#6d9c8d", ripeColor: "#b7ccc1" };
+  return { name: "Sun Maize", yieldMult: 2, regrowHours: 5, sproutColor: "#63ab3f", ripeColor: "#e6c347" };
+}
+
+export function hasInvention(v: { inventions?: VillageInvention[] }, id: string) {
+  return (v.inventions ?? []).some((x) => x.id === id);
+}
 
 const NODE_SEEDS: { kind: ResourceKind; pts: [number, number][]; max: number }[] = [
   {
@@ -196,6 +227,8 @@ const NODE_SEEDS: { kind: ResourceKind; pts: [number, number][]; max: number }[]
       [98, 23],
       [85, 17],
       [75, 18],
+      [102, 29],
+      [104, 38],
     ],
   },
   {
@@ -406,6 +439,8 @@ export function createVillage(seed: string): VillageState {
     nodes,
     lastRaid: -99999,
     lastGuard: -99999,
+    inventions: [],
+    demographics: { births: 0, deaths: 0, marriages: 0 },
   };
 }
 
@@ -477,10 +512,11 @@ export function villageStockCaps(v: VillageState) {
   const workshop = buildingById(v, "workshop");
   const gScale = granary?.built ? 0.65 + 0.35 * (granary.hp / granary.maxHp) : 0.65;
   const wScale = workshop?.built ? 0.65 + 0.35 * (workshop.hp / workshop.maxHp) : 0.65;
+  const foodBonus = hasInvention(v, "salted-rations") ? 1.25 : 1;
   return {
-    food: Math.round(160 * gScale),
+    food: Math.round(160 * gScale * foodBonus),
     herbs: Math.round(60 * gScale),
-    water: 120,
+    water: hasInvention(v, "rain-cisterns") ? 160 : 120,
     wood: Math.round(150 * wScale),
     stone: Math.round(110 * wScale),
   };
@@ -501,19 +537,28 @@ export function villageEnvTick(
   season: number,
   time: number,
 ) {
-  // Regrow depleted resource nodes over simulated hours.
-  const regrowHours =
-    season === 2 || weather === 3
-      ? 5
-      : season === 1
-        ? 11
-        : 8;
+  // Regrow depleted resource nodes over simulated hours according to season & weather.
+  const cropInfo = cropSeasonInfo(season);
+  const rainBoost = weather === 3 || weather === 4 ? 0.72 : 1;
   for (const node of v.nodes) {
     if (node.amount < node.max && time >= node.regrowAt) {
       node.amount = Math.min(node.max, node.amount + 1);
+      const baseH =
+        node.kind === "crops"
+          ? cropInfo.regrowHours * (hasInvention(v, "sun-irrigation") ? 0.78 : 1)
+          : season === 1 || weather === 3
+            ? 5
+            : season === 3
+              ? 11
+              : 8;
       node.regrowAt =
-        node.amount < node.max ? time + regrowHours * 3600 : 0;
+        node.amount < node.max ? time + Math.round(baseH * rainBoost * 3600) : 0;
     }
+  }
+
+  // Rain Cisterns invention gathers clean water during rainstorms automatically
+  if ((weather === 3 || weather === 4) && hasInvention(v, "rain-cisterns")) {
+    addVillageStock(v, "water", 1);
   }
 
   // Storms wear standing buildings gradually; calm days spare builders from pointless loops.

@@ -9,6 +9,7 @@ import {
   route,
   shore,
   banks,
+  trees,
   type Point,
 } from "./land";
 import { day, kinds, year } from "./species";
@@ -17,6 +18,8 @@ import {
   addVillageStock,
   buildingById,
   builtHuts,
+  cropSeasonInfo,
+  hasInvention,
   inVillage,
   isGuarded,
   maybeSurveyNextBuilding,
@@ -41,6 +44,7 @@ export type HumanRole =
 export type HumanAction =
   | "Resting"
   | "Sleeping"
+  | "Sheltering"
   | "Eating"
   | "Drinking"
   | "Foraging"
@@ -74,6 +78,7 @@ export type HumanPlan = {
     | "socialize"
     | "heal"
     | "hunt"
+    | "shelter"
     | "sleep"
     | "wait";
   phase: "walk" | "do";
@@ -181,6 +186,7 @@ const liveHuman = (h: Human) => h.dead === undefined;
 const humanThoughts: Record<HumanAction, string[]> = {
   Resting: ["A quiet breath by the timber walls.", "The jungle hums just beyond the gate."],
   Sleeping: [],
+  Sheltering: ["Keeping dry until this rain passes.", "Rain patters thick through the leaves."],
   Eating: ["Warm food tastes better after a long walk.", "Enough to keep going today."],
   Drinking: ["Cool well water straight from the stone.", "Clear water from deep ground."],
   Foraging: ["These herbs grow thick along the edge.", "Fresh berries near the shade."],
@@ -230,6 +236,52 @@ export function humanAgeYears(h: Human, time: number) {
 
 export function humanYoung(h: Human, time: number) {
   return time - h.born < 14 * year;
+}
+
+export function humanStage(h: Human, time: number) {
+  const age = Math.max(0, (h.dead ?? time) - h.born);
+  if (age < year) return "Newborn";
+  if (age < 14 * year) return "Young";
+  if (age >= 55 * year) return "Elder";
+  return "Adult";
+}
+
+export function humanDemographyStats(w: World) {
+  const living = w.humans.filter(liveHuman);
+  let men = 0,
+    women = 0,
+    newborn = 0,
+    young = 0,
+    adult = 0,
+    elder = 0,
+    married = 0,
+    ill = 0;
+  for (const h of living) {
+    if (h.female) women++;
+    else men++;
+    const st = humanStage(h, w.time);
+    if (st === "Newborn") newborn++;
+    else if (st === "Young") young++;
+    else if (st === "Elder") elder++;
+    else adult++;
+    if (h.partner !== undefined && living.some((p) => p.id === h.partner)) married++;
+    if (h.sick > w.time) ill++;
+  }
+  const d = w.village.demographics ?? { births: 0, deaths: 0, marriages: 0 };
+  return {
+    total: living.length,
+    men,
+    women,
+    newborn,
+    young,
+    adult,
+    elder,
+    married,
+    ill,
+    births: d.births,
+    deaths: d.deaths,
+    marriages: d.marriages,
+  };
 }
 
 export function humanLiftNow(w: World, h: Human) {
@@ -431,10 +483,12 @@ export function createHumans(w: World) {
     { name: "Meera", role: "forager", female: true, ageYears: 31, homeHut: "hut-1", household: 1, at: p(82, 24) },
     { name: "Kabir", role: "woodcutter", female: false, ageYears: 29, homeHut: "hut-2", household: 2, at: p(75, 39) },
     { name: "Tara", role: "herbalist", female: true, ageYears: 27, homeHut: "hut-2", household: 2, at: p(93, 35) },
-    { name: "Dev", role: "builder", female: false, ageYears: 38, homeHut: "hut-3", household: 3, at: p(78, 45) },
+    { name: "Dev", role: "builder", female: false, ageYears: 58, homeHut: "hut-3", household: 3, at: p(78, 45) },
     { name: "Anya", role: "hunter", female: true, ageYears: 26, homeHut: "hut-3", household: 3, at: p(85, 33) },
     { name: "Rohan", role: "forager", female: false, ageYears: 10, homeHut: "hut-1", household: 1, at: p(84, 35) },
     { name: "Kiran", role: "woodcutter", female: false, ageYears: 23, homeHut: "hut-3", household: 3, at: p(88, 27) },
+    { name: "Priya", role: "builder", female: true, ageYears: 24, homeHut: "hut-4", household: 4, at: p(81, 41) },
+    { name: "Kavya", role: "herbalist", female: true, ageYears: 61, homeHut: "hut-4", household: 4, at: p(76, 36) },
   ];
   const made = founders.map((f) => spawnHuman(w, { ...f, founder: true }));
   made[0].partner = made[1].id;
@@ -453,7 +507,13 @@ export function dieHuman(w: World, h: Human, reason: string) {
   h.path = [];
   h.plan = null;
   h.carrying = null;
-  humanNote(w, h, `${h.name} died near ${placeLabelForHuman(w, h)} · ${reason}.`);
+  if (!w.village.demographics) w.village.demographics = { births: 0, deaths: 0, marriages: 0 };
+  w.village.demographics.deaths++;
+  if (h.partner !== undefined) {
+    const spouse = w.humans.find((o) => o.id === h.partner && liveHuman(o));
+    if (spouse) delete spouse.partner;
+  }
+  humanFeedNote(w, h, `Died near ${placeLabelForHuman(w, h)} · ${reason}.`);
 }
 
 function startHumanWalk(
@@ -623,6 +683,13 @@ export function applyHumanAction(
           "Hands are full. Store what you are carrying first.",
           `${h.name} tried to gather ${req.kind} with full hands.`,
         );
+      if (w.weather === 3 || w.weather === 4)
+        return refuseHuman(
+          w,
+          h,
+          "Too rainy to gather outdoors right now.",
+          `${h.name} stayed out of the rain instead of gathering ${req.kind}.`,
+        );
       const ready = w.village.nodes.filter((n) => n.kind === req.kind && n.amount > 0);
       const node = nearest(h, ready.map((n) => ({ ...n.at, node: n })))?.node;
       if (!node)
@@ -685,6 +752,13 @@ export function applyHumanAction(
       return { ok: true };
     }
     case "build": {
+      if (w.weather === 3 || w.weather === 4)
+        return refuseHuman(
+          w,
+          h,
+          "Too rainy to work outdoors right now.",
+          `${h.name} paused construction while the rain pours.`,
+        );
       const target =
         (req.buildingId && buildingById(w.village, req.buildingId)) ||
         w.village.buildings.find((b) => !b.built) ||
@@ -787,11 +861,14 @@ export function humanDrift(w: World, h: Human, dt: number) {
     h.wonder = clamp(h.wonder - dt * WONDER, 0, 100);
     const vp = nearestVillagePlaceId(h);
     const sheltered =
-      inVillage(h, 2) &&
-      (villagePlaces[vp].shelter || (vp === "square" && dist(h, villagePlaces.square.at) < 5));
+      h.act === "Sheltering" ||
+      (inVillage(h, 2) &&
+        (villagePlaces[vp].shelter || (vp === "square" && dist(h, villagePlaces.square.at) < 5)));
+    const winterBraziers = w.season === 3 && hasInvention(w.village, "hearth-braziers") ? 0.55 : 1;
     const weatherMult =
-      w.weather === 1 ? 1.3 : w.weather === 3 || w.weather === 4 ? 2.3 : w.weather === 5 ? 2.5 : 1;
-    h.comfort = clamp(h.comfort - dt * COMFORT * (sheltered ? 0.35 : weatherMult), 0, 100);
+      (w.weather === 1 ? 1.3 : w.weather === 3 || w.weather === 4 ? 2.3 : w.weather === 5 ? 2.5 : w.season === 3 ? 1.45 : 1) *
+      winterBraziers;
+    h.comfort = clamp(h.comfort - dt * COMFORT * (sheltered ? 0.25 : weatherMult), 0, 100);
   }
   h.health = clamp(
     h.health +
@@ -857,17 +934,27 @@ function completeHumanPlan(
       if (node && node.amount > 0) {
         const take = Math.min(node.amount, node.kind === "crops" ? 2 : 3);
         node.amount -= take;
-        if (!node.regrowAt) node.regrowAt = w.time + 6 * 3600;
+        const seasonInfo = cropSeasonInfo(w.season);
+        if (!node.regrowAt) {
+          const hrs = node.kind === "crops" ? seasonInfo.regrowHours : 6;
+          node.regrowAt = w.time + Math.round(hrs * 3600);
+        }
+        const toolBonus =
+          (node.kind === "wood" || node.kind === "stone") && hasInvention(v, "steel-tools") ? 1 : 0;
         const stockKind: CarryLoad["kind"] =
           node.kind === "crops" ? "food" : node.kind;
-        h.carrying = { kind: stockKind, amount: node.kind === "crops" ? take * 2 : take };
+        const amount =
+          node.kind === "crops"
+            ? take * seasonInfo.yieldMult
+            : take + toolBonus;
+        h.carrying = { kind: stockKind, amount };
         boost("Curiosity", 6);
         if (node.kind === "wood" && node.amount === 0) {
           humanFeedNote(w, h, `Felled a timber tree near ${v.name}.`);
         } else if (node.kind === "crops" && node.amount === 0) {
-          humanFeedNote(w, h, `Harvested ripe plots at Edge Gardens.`);
+          humanFeedNote(w, h, `Harvested ${seasonInfo.name} at Edge Gardens.`);
         } else {
-          humanNote(w, h, `${h.name} gathered ${take} ${node.kind} for ${v.name}.`);
+          humanNote(w, h, `${h.name} gathered ${amount} ${node.kind} for ${v.name}.`);
         }
       }
       break;
@@ -884,6 +971,13 @@ function completeHumanPlan(
       break;
     }
     case "build": {
+      if (w.weather === 3 || w.weather === 4)
+        return refuseHuman(
+          w,
+          h,
+          "Too rainy to work outdoors right now.",
+          `${h.name} paused construction while the rain pours.`,
+        );
       const b = plan.buildingId ? buildingById(v, plan.buildingId) : undefined;
       if (b && v.stock.wood >= 2 && v.stock.stone >= 1) {
         v.stock.wood -= 2;
@@ -939,10 +1033,17 @@ function completeHumanPlan(
       if (v.stock.herbs >= 1) {
         v.stock.herbs -= 1;
         h.sick = 0;
-        h.health = clamp(h.health + 22, 0, 100);
+        const boostHp = hasInvention(v, "feverbark-tonic") ? 35 : 22;
+        h.health = clamp(h.health + boostHp, 0, 100);
         boost("Comfort", 16);
         humanNote(w, h, `${h.name} used village herbs and recovered.`);
       }
+      break;
+    }
+    case "shelter": {
+      boost("Comfort", 18);
+      h.energy = clamp(h.energy + 8, 0, 100);
+      humanNote(w, h, `${h.name} waited out the rain cleanly.`);
       break;
     }
     case "hunt": {
@@ -1085,6 +1186,15 @@ export function humanDecide(
   }
 
   // Continue in-progress plan
+  const raining = w.weather === 3 || w.weather === 4;
+  if (h.plan) {
+    if (raining && (h.plan.action === "gather" || h.plan.action === "build")) {
+      h.plan = null;
+      h.path = [];
+      h.act = "Resting";
+      h.doing = "";
+    }
+  }
   if (h.plan) {
     const plan = h.plan;
     if (plan.phase === "walk") {
@@ -1147,6 +1257,7 @@ export function humanDecide(
               : "Hearth Shelter"),
           1200,
         ],
+        shelter: ["Sheltering", plan.text || "Sheltering from the rain", 75],
         hunt: ["Hunting", "Tracking game near the edge", 10],
       };
       const entry = durations[plan.action];
@@ -1216,10 +1327,47 @@ export function humanDecide(
     if (bank && startHumanWalk(w, h, "drink", bank, "Exploring", "Walking to river to drink")) return;
   }
 
+  // 2a. Seasonal / availability-driven community inventions (runs even while sheltering)
+  maybeInventForVillage(w, h);
+
+  // 2b. Rain & Storm shelter rule: never work outside in heavy rain — shelter at home or under nearest tree
+  if (raining && !h.carrying) {
+    if (inVillage(h, 6)) {
+      const shelterBld =
+        (buildingById(v, h.homeHut)?.built && buildingById(v, h.homeHut)) ||
+        (buildingById(v, "granary")?.built && buildingById(v, "granary")) ||
+        (buildingById(v, "workshop")?.built && buildingById(v, "workshop")) ||
+        builtHuts(v)[0];
+      const homeSpot = shelterBld?.at ?? hutPoint(v, h.homeHut);
+      const label = shelterBld ? shelterBld.name : "Hearth Shelter";
+      if (dist(h, homeSpot) > 2.4) {
+        if (startHumanWalk(w, h, "shelter", homeSpot, "Sheltering", `Seeking rain shelter at ${label}`, { text: `Sheltering from rain at ${label}` })) return;
+      } else {
+        startHumanDo(w, h, "shelter", 75, "Sheltering", `Sheltering from rain at ${label}`, { text: `Sheltering from rain at ${label}` });
+        return;
+      }
+    } else {
+      const tree = nearest(h, trees.filter((t) => allowed(p(t.x + 1, t.z), "land")));
+      const under = tree ? p(tree.x + 1, tree.z) : hutPoint(v, h.homeHut);
+      const text = tree ? "Sheltering under a tree from rain" : "Heading home out of the rain";
+      if (dist(h, under) > 1.8) {
+        if (startHumanWalk(w, h, "shelter", under, "Sheltering", text, { text })) return;
+      } else {
+        startHumanDo(w, h, "shelter", 75, "Sheltering", text, { text });
+        return;
+      }
+    }
+  }
+
   // 3. Eat if hungry
   if (h.food < 46) {
     if (v.stock.food >= 2 && applyHumanAction(w, h, { action: "eat" }).ok) return;
     if (applyHumanAction(w, h, { action: "gather", kind: "crops" }).ok) return;
+  }
+
+  // 3b. Carry gathered load back to stores before sleeping
+  if (h.carrying) {
+    if (applyHumanAction(w, h, { action: "store" }).ok) return;
   }
 
   // 4. Sleep at night or when exhausted
@@ -1240,12 +1388,7 @@ export function humanDecide(
     }
   }
 
-  // 5. Carry gathered load back to stores
-  if (h.carrying) {
-    if (applyHumanAction(w, h, { action: "store" }).ok) return;
-  }
-
-  // 6. Build planned structures sequentially (only repair built structures if storm-damaged below 55%)
+  // 5. Build planned structures sequentially (only repair built structures if storm-damaged below 55%)
   const caps = villageStockCaps(v);
   const livingHumans = w.humans.filter(liveHuman);
   const livingHumansCount = livingHumans.length;
@@ -1438,8 +1581,169 @@ export function humanSettle(w: World) {
   }
 }
 
+function maybeInventForVillage(w: World, h: Human) {
+  if (humanYoung(h, w.time)) return;
+  const v = w.village;
+  if (!Array.isArray(v.inventions)) v.inventions = [];
+  const hr = hourOf(w);
+  const candidates: { id: string; name: string; effect: string; when: boolean }[] = [
+    {
+      id: "rain-cisterns",
+      name: "Rain Cisterns",
+      effect: "Captures clean water whenever rain falls",
+      when: (w.season === 1 || w.weather >= 3) && v.stock.stone >= 6 && v.stock.wood >= 4,
+    },
+    {
+      id: "hearth-braziers",
+      name: "Hearth Braziers",
+      effect: "Keeps Timberedge huts warm against winter chill",
+      when: (w.season === 3 || hr >= 18 || hr < 6) && v.stock.wood >= 10 && builtHuts(v).length >= 2,
+    },
+    {
+      id: "salted-rations",
+      name: "Salted Trail Rations",
+      effect: "Extends granary food reserves (+25% capacity)",
+      when: (w.season === 2 || !!buildingById(v, "smokehouse")?.built || v.stock.food >= 42) && v.stock.wood >= 6,
+    },
+    {
+      id: "feverbark-tonic",
+      name: "Feverbark Tonic",
+      effect: "Brewed from forest herbs for stronger recovery",
+      when: w.humans.some((o) => liveHuman(o) && o.sick > w.time) && v.stock.herbs >= 6,
+    },
+    {
+      id: "sun-irrigation",
+      name: "Garden Channels",
+      effect: "Speeds up seasonal crop regrowth in Edge Gardens",
+      when: (w.season === 0 || w.weather === 5) && v.stock.stone >= 8 && v.stock.water >= 20,
+    },
+    {
+      id: "steel-tools",
+      name: "Tempered Tools",
+      effect: "+1 timber & stone per gathering run",
+      when: !!buildingById(v, "workshop")?.built && v.stock.wood >= 12 && v.stock.stone >= 8,
+    },
+  ];
+  for (const item of candidates) {
+    if (hasInvention(v, item.id) || !item.when) continue;
+    if (hash(w.seed, h.id, h.turn, item.id) < 0.08) {
+      v.inventions.push({
+        id: item.id,
+        name: item.name,
+        by: h.name,
+        at: w.time,
+        effect: item.effect,
+      });
+      h.thought = `Invented ${item.name}!`;
+      h.thoughtAt = w.time;
+      humanFeedNote(w, h, `Invented ${item.name} (${item.effect}).`);
+      return;
+    }
+  }
+}
+
+function tryMarriageAndBirths(w: World, isDaily: boolean) {
+  const v = w.village;
+  if (!v.demographics) v.demographics = { births: 0, deaths: 0, marriages: 0 };
+  const living = w.humans.filter(liveHuman);
+  const huts = builtHuts(v);
+  const cap = Math.min(16, Math.max(12, huts.length * 4));
+
+  // Natural marriage between unmarried adults (>= 18y)
+  const singles = living.filter(
+    (h) => w.time - h.born >= 18 * year && h.partner === undefined && h.health >= 55,
+  );
+  for (const a of singles) {
+    if (a.partner !== undefined) continue;
+    const match = singles.find(
+      (b) =>
+        b.id !== a.id &&
+        b.partner === undefined &&
+        b.female !== a.female &&
+        !a.parents.includes(b.id) &&
+        !b.parents.includes(a.id) &&
+        !a.parents.some((pid) => b.parents.includes(pid)),
+    );
+    const chance = isDaily ? 0.35 : 0.08;
+    if (match && hash(w.seed, w.time, a.id, match.id, "marry") < chance) {
+      a.partner = match.id;
+      match.partner = a.id;
+      match.household = a.household;
+      if (huts.length) {
+        const homeId = huts.some((x) => x.id === a.homeHut) ? a.homeHut : huts[0].id;
+        a.homeHut = homeId;
+        match.homeHut = homeId;
+      }
+      v.demographics.marriages++;
+      a.thought = `Married ${match.name} at Hearth Square!`;
+      a.thoughtAt = w.time;
+      humanFeedNote(w, a, `Married ${match.name} in ${v.name}!`);
+      break;
+    }
+  }
+
+  // Natural births when huts and food support growth
+  if (living.length < cap && v.stock.food >= 28) {
+    for (const mother of living) {
+      if (
+        !mother.female ||
+        humanYoung(mother, w.time) ||
+        w.time - mother.born < 18 * year ||
+        w.time - mother.born > 48 * year ||
+        mother.health < 70 ||
+        mother.food < 35 ||
+        w.time - mother.lastBirth < day * (isDaily ? 180 : 90)
+      )
+        continue;
+      const partner = living.find(
+        (m) =>
+          m.id === mother.partner ||
+          (!m.female &&
+            !humanYoung(m, w.time) &&
+            m.household === mother.household &&
+            !mother.parents.includes(m.id)),
+      );
+      const bChance = isDaily ? 0.04 : 0.015;
+      if (partner && hash(w.seed, w.time, mother.id, "hbirth") < bChance) {
+        const baby = spawnHuman(w, {
+          role: roles[w.nextId % roles.length],
+          female: w.nextId % 2 === 1,
+          ageYears: 0,
+          homeHut: mother.homeHut,
+          household: mother.household,
+          parents: [mother.id, partner.id],
+          at: hutPoint(v, mother.homeHut),
+        });
+        mother.lastBirth = w.time;
+        v.demographics.births++;
+        humanFeedNote(w, mother, `Gave birth to ${baby.name} in ${v.name}.`);
+        humanNote(w, partner, `${baby.name} joined the family in ${v.name}.`);
+        break;
+      }
+    }
+  }
+}
+
+export function humanPulse(w: World) {
+  const v = w.village;
+  for (const h of w.humans) {
+    if (!liveHuman(h)) continue;
+    if (h.health <= 0) {
+      dieHuman(w, h, h.sick > w.time ? "Fever" : "Exhaustion");
+      continue;
+    }
+    const chillRisk = w.season === 3 || w.weather === 3 || w.weather === 4 ? 0.0025 : 0.0005;
+    if (h.sick <= w.time && hash(w.seed, h.id, w.time, "pulsill") < chillRisk) {
+      h.sick = w.time + day;
+      humanNote(w, h, `${h.name} caught a seasonal fever.`);
+    }
+  }
+  tryMarriageAndBirths(w, false);
+}
+
 export function humanPopulation(w: World) {
   const v = w.village;
+  if (!v.demographics) v.demographics = { births: 0, deaths: 0, marriages: 0 };
   for (const h of w.humans) {
     if (!liveHuman(h)) continue;
     if (w.time - h.born >= h.life) {
@@ -1454,7 +1758,6 @@ export function humanPopulation(w: World) {
 
   const living = w.humans.filter(liveHuman);
   const huts = builtHuts(v);
-  const cap = Math.min(16, Math.max(6, huts.length * 3));
 
   // New settler arrives from Eastern Trail if the village falls low
   if (living.length < 5 && hash(w.seed, "hmig", w.time) < 0.65) {
@@ -1473,40 +1776,5 @@ export function humanPopulation(w: World) {
     return;
   }
 
-  // Natural births when huts and food support growth
-  if (living.length < cap && v.stock.food >= 32) {
-    for (const mother of living) {
-      if (
-        !mother.female ||
-        humanYoung(mother, w.time) ||
-        mother.health < 75 ||
-        mother.food < 35 ||
-        w.time - mother.lastBirth < day * 180
-      )
-        continue;
-      const partner = living.find(
-        (m) =>
-          m.id === mother.partner ||
-          (!m.female &&
-            !humanYoung(m, w.time) &&
-            m.household === mother.household &&
-            !mother.parents.includes(m.id)),
-      );
-      if (partner && hash(w.seed, w.time, mother.id, "hbirth") < 0.04) {
-        const baby = spawnHuman(w, {
-          role: roles[w.nextId % roles.length],
-          female: w.nextId % 2 === 1,
-          ageYears: 0,
-          homeHut: mother.homeHut,
-          household: mother.household,
-          parents: [mother.id, partner.id],
-          at: hutPoint(v, mother.homeHut),
-        });
-        mother.lastBirth = w.time;
-        humanFeedNote(w, mother, `Gave birth to ${baby.name} in ${v.name}.`);
-        humanNote(w, partner, `${baby.name} joined the family in ${v.name}.`);
-        break;
-      }
-    }
-  }
+  tryMarriageAndBirths(w, true);
 }

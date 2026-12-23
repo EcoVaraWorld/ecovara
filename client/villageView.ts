@@ -1,7 +1,7 @@
 import { Batch, PI, transform } from "./art";
 import { ground } from "../world/land";
 import { year } from "../world/species";
-import { villagePlaces } from "../world/village";
+import { villagePlaces, cropSeasonInfo, hasInvention } from "../world/village";
 import type { Snapshot, VisibleHuman } from "../world/sim";
 import type { VillageBuilding } from "../world/village";
 import type { HumanRole } from "../world/human";
@@ -47,8 +47,11 @@ export function drawHuman(
   const skin = skinTones[h.id % skinTones.length];
   const hair = hairTones[h.id % hairTones.length];
   const pants = "#3c332e";
-  const young = worldTime - h.born < 14 * year;
-  const scale = young ? 0.78 : 1.02;
+  const ageS = Math.max(0, worldTime - h.born);
+  const scale = ageS < year ? 0.62 : ageS < 14 * year ? 0.78 : 1.02;
+  const elder = ageS >= 55 * year;
+  const hairCol = elder ? "#d2d6d4" : hair;
+  const shelterPose = h.act === "Sheltering" && !h.moving;
 
   const phase = t * 7.4 + h.id;
   const swing = h.moving ? Math.sin(phase) : 0;
@@ -60,17 +63,17 @@ export function drawHuman(
     b.add("box", tunic, 0, 0.08, 0, 0.34, 0.18, 0.56);
     b.add("box", pants, 0, 0.06, -0.42, 0.28, 0.14, 0.44);
     b.add("soft", skin, 0, 0.12, 0.42, 0.13, 0.12, 0.13);
-    b.add("round", hair, 0, 0.15, 0.45, 0.135, 0.11, 0.13);
+    b.add("round", hairCol, 0, 0.15, 0.45, 0.135, 0.11, 0.13);
     return;
   }
 
-  const hipY = sitting ? 0.36 : 0.74 + (h.moving ? Math.abs(swing) * 0.035 : 0);
+  const hipY = sitting ? 0.36 : shelterPose ? 0.64 : 0.74 + (h.moving ? Math.abs(swing) * 0.035 : 0);
   const root = transform(h.x, y, h.z, 0, h.angle, 0, scale);
   const torso = transform(
     0,
     hipY,
     0,
-    working ? 0.24 + Math.sin(t * 6 + h.id) * 0.12 : sitting ? 0.08 : 0,
+    working ? 0.24 + Math.sin(t * 6 + h.id) * 0.12 : shelterPose ? 0.22 : sitting ? 0.08 : 0,
     0,
     0,
     1,
@@ -78,23 +81,32 @@ export function drawHuman(
   );
   b.parent = torso;
 
-  // Torso
+  // Torso (+ female shawl & flared tunic skirt silhouette)
   b.add("box", tunic, 0, 0.24, 0, 0.34, 0.48, 0.2);
+  if (h.female) {
+    b.add("cone", tunic, 0, 0.02, 0, 0.26, 0.34, 0.2, 0, PI / 4);
+    b.add("box", "#e8cf9d", 0, 0.44, 0, 0.36, 0.07, 0.22); // woven shoulder shawl
+  }
   b.add("box", "#4c3525", 0, 0.04, 0, 0.35, 0.07, 0.21); // belt
 
-  // Head + hair
+  // Head + hair (+ long bun/braids for women)
   b.parent = transform(
     0,
     0.58,
     0,
-    working ? 0.15 : 0,
+    working ? 0.15 : shelterPose ? 0.18 : 0,
     h.moving ? 0 : Math.sin(t * 0.9 + h.id) * 0.16,
     0,
     1,
     torso,
   );
   b.add(detail ? "soft" : "round", skin, 0, 0.07, 0, 0.135, 0.145, 0.135);
-  b.add("round", hair, 0, 0.12, -0.02, 0.14, 0.11, 0.14);
+  b.add("round", hairCol, 0, 0.12, -0.02, 0.14, 0.11, 0.14);
+  if (h.female) {
+    b.add("round", hairCol, 0, 0.08, -0.14, 0.085, 0.09, 0.085); // hair bun
+    b.add("stem", hairCol, -0.09, -0.02, -0.09, 0.032, 0.16, 0.032);
+    b.add("stem", hairCol, 0.09, -0.02, -0.09, 0.032, 0.16, 0.032);
+  }
   if (h.role === "forager" || h.role === "builder") {
     b.add("cone", thatchLight, 0, 0.21, 0, 0.24, 0.1, 0.24);
   }
@@ -263,9 +275,19 @@ export function drawVillage(
   village: Snapshot["village"],
   t: number,
   daylight: number,
+  season = 0,
   selectedBuildingId?: string | null,
 ) {
-  const nightGlow = daylight < 0.55;
+  const nightGlow = daylight < 0.55 || season === 3;
+  const braziers = hasInvention(village, "hearth-braziers");
+  const cropInfo = cropSeasonInfo(season);
+  const seasonTreePalette =
+    [
+      ["#457d32", "#5d993e", "#76b04b"],
+      ["#2d692f", "#3e8037", "#529943"],
+      ["#c45b22", "#df8a2a", "#ebb83d"],
+      ["#648078", "#8ca8a0", "#bccfd0"],
+    ][season] ?? ["#457d32", "#5d993e", "#76b04b"];
 
   // Render village buildings (every non-hearth building rises step-by-step until built)
   for (const bld of village.buildings) {
@@ -467,9 +489,12 @@ export function drawVillage(
         b.add("stem", timberDark, sx, 1.02, sz, 0.1, 1.65, 0.1);
     b.add("cone", thatchLight, 0, 2.58, 0, 2.55, 1.62, 2.55, 0, PI / 4);
     b.add("box", timberDark, 0, 0.85, 1.24, 0.66, 1.25, 0.08);
-    if (nightGlow) {
+    if (nightGlow || braziers) {
       fx.add("box", "#ffc15a", 0.85, 1.12, 1.24, 0.36, 0.34, 0.06);
       fx.add("box", "#ffc15a", -0.85, 1.12, 1.24, 0.36, 0.34, 0.06);
+      if (braziers) {
+        fx.add("ball", "#ff842c", 1.7, 0.32, 1.2, 0.16, 0.18, 0.16);
+      }
     } else {
       b.add("box", "#5c4a3c", 0.85, 1.12, 1.24, 0.36, 0.34, 0.06);
       b.add("box", "#5c4a3c", -0.85, 1.12, 1.24, 0.36, 0.34, 0.06);
@@ -494,31 +519,34 @@ export function drawVillage(
     const ratio = node.amount / Math.max(1, node.max);
     b.parent = transform(node.at.x, ny, node.at.z, 0, 0, 0, 1);
     if (node.kind === "crops") {
-      // Stage 0: bare dark tilled soil; Stage 1..max-1: sprouting green rows; Stage max: ripe golden grain
-      b.add("box", "#4e3924", 0, 0.07, 0, 1.75, 0.14, 1.3);
+      // Seasonal crops: dark tilled soil -> sprouts -> seasonal ripe harvest (golden squash in Autumn, frosty greens in Winter)
+      b.add("box", season === 3 ? "#5e574e" : "#4e3924", 0, 0.07, 0, 1.75, 0.14, 1.3);
       for (const r of [-0.36, 0, 0.36]) {
         b.add("box", "#3e2c1b", 0, 0.14, r, 1.6, 0.04, 0.16);
       }
       if (node.amount > 0) {
         const ripe = node.amount >= node.max;
-        const h = ripe ? 0.68 : 0.2 + 0.36 * ratio;
-        const c1 = ripe ? "#dfb847" : "#60a63b";
-        const c2 = ripe ? "#c9962d" : "#80be49";
+        const h = ripe ? (season === 3 ? 0.34 : 0.68) : 0.2 + 0.36 * ratio;
+        const c1 = ripe ? cropInfo.ripeColor : cropInfo.sproutColor;
+        const c2 = ripe ? cropInfo.ripeColor : cropInfo.sproutColor;
         for (const ox of [-0.52, 0, 0.52]) {
           const sway = Math.sin(t * 2.1 + ox + node.at.x) * (ripe ? 0.07 : 0.025);
           b.add("leaf", c1, ox, 0.15, -0.26, 0.24, h, 0.25, 0.3 + sway, ox * 2);
           b.add("leaf", c2, ox, 0.15, 0.22, 0.24, h, 0.25, 0.3 + sway, ox * 2 + 1);
+          if (ripe && season === 2) {
+            b.add("ball", "#e37e24", ox, 0.2, 0, 0.16, 0.13, 0.16);
+          }
         }
       }
     } else if (node.kind === "wood") {
-      // Standing living trees when amount >= 4, felled log + stump when chopped low, sprout when 0
+      // Standing living seasonal trees when amount >= 4, felled log + stump when chopped low, sprout when 0
       if (node.amount >= 4) {
         const treeScale = 0.88 + 0.24 * ratio;
         b.add("stem", timberDark, 0, 1.45 * treeScale, 0, 0.28, 2.9 * treeScale, 0.28);
         const sway = Math.sin(t * 1.4 + node.at.x) * 0.04;
-        b.add("round", "#457d32", sway, 3.25 * treeScale, 0, 1.55 * treeScale, 1.15 * treeScale, 1.5 * treeScale);
-        b.add("ball", "#5d993e", -0.42 + sway, 3.75 * treeScale, 0.35, 1.05 * treeScale, 0.9 * treeScale, 1.05 * treeScale);
-        b.add("ball", "#76b04b", 0.38 + sway, 3.85 * treeScale, -0.32, 0.95 * treeScale, 0.82 * treeScale, 0.95 * treeScale);
+        b.add("round", seasonTreePalette[0], sway, 3.25 * treeScale, 0, 1.55 * treeScale, 1.15 * treeScale, 1.5 * treeScale);
+        b.add("ball", seasonTreePalette[1], -0.42 + sway, 3.75 * treeScale, 0.35, 1.05 * treeScale, 0.9 * treeScale, 1.05 * treeScale);
+        b.add("ball", seasonTreePalette[2], 0.38 + sway, 3.85 * treeScale, -0.32, 0.95 * treeScale, 0.82 * treeScale, 0.95 * treeScale);
       } else {
         // Chopped tree stump + pale inner heartwood + felled logs when > 0
         b.add("stem", timberDark, 0, 0.22, 0, 0.32, 0.44, 0.32);

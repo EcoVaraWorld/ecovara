@@ -1,15 +1,24 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { create, tick, population, snapshot, hydrate, type World } from "../world/sim";
-import { allowed, p, route, dist } from "../world/land";
-import { day } from "../world/species";
+import { create, tick, population, snapshot, hydrate, climate, type World } from "../world/sim";
+import { allowed, p, route, dist, trees, townCenter } from "../world/land";
+import { day, seasonDuration, seasons } from "../world/species";
 import {
   villagePlaces,
   villagePlaceIds,
   villageEnvTick,
   buildingById,
+  cropSeasonInfo,
 } from "../world/village";
-import { applyHumanAction, humanMood, humanPopulation, type Human } from "../world/human";
+import {
+  applyHumanAction,
+  humanDecide,
+  humanDemographyStats,
+  humanMood,
+  humanPopulation,
+  humanPulse,
+  type Human,
+} from "../world/human";
 import { Store } from "../storage";
 
 const hPlan = (h: Human) => h.plan;
@@ -41,9 +50,16 @@ test("village places and resource nodes sit on walkable land connected to the ju
   }
 });
 
-test("humans: founding villagers, deterministic actions, explicit refusals and mood knocks", () => {
-  const w = create("ecovara", 10 * 3600);
-  assert.equal(w.humans.length, 8);
+test("humans: founding villagers, balanced women/elders, deterministic actions, explicit refusals and mood knocks", () => {
+  const w = create("ecovara", 1 * 3600);
+  assert.equal(w.humans.length, 10);
+  const stats = humanDemographyStats(w);
+  assert.equal(stats.men, 5);
+  assert.equal(stats.women, 5);
+  assert.equal(stats.elder, 2);
+  assert.equal(stats.young, 1);
+  assert.equal(stats.married, 4);
+  w.weather = 0;
   const ids = new Set([
     ...w.animals.map((a) => a.id),
     ...w.humans.map((h) => h.id),
@@ -89,7 +105,8 @@ test("humans: founding villagers, deterministic actions, explicit refusals and m
 });
 
 test("village economy: gathering, storing, building West Edge Hut and regrowth", () => {
-  const w = create("ecovara", 10 * 3600);
+  const w = create("ecovara", day + 10 * 3600);
+  w.weather = 0;
   const woodcutter = w.humans.find((h) => h.role === "woodcutter")!;
   woodcutter.plan = null;
   woodcutter.path = [];
@@ -298,7 +315,7 @@ test("save/restore determinism, v1->v2 migration, and multi-year village demogra
   const migrated = hydrate(legacy as unknown as World);
   assert.equal(migrated.version, 2);
   assert.equal(migrated.village.name, "Timberedge");
-  assert.equal(migrated.humans.length, 8);
+  assert.equal(migrated.humans.length, 10);
   const ids = new Set([
     ...migrated.animals.map((a) => a.id),
     ...migrated.humans.map((h) => h.id),
@@ -309,18 +326,80 @@ test("save/restore determinism, v1->v2 migration, and multi-year village demogra
   store.db.prepare("INSERT OR REPLACE INTO state VALUES(1,?)").run(JSON.stringify(legacy));
   const loadedLegacy = store.load("ecovara", 0);
   assert.equal(loadedLegacy.version, 2);
-  assert.equal(loadedLegacy.humans.length, 8);
+  assert.equal(loadedLegacy.humans.length, 10);
   store.db.close();
 
-  // Multi-year human demography keeps population bounded and healthy
+  // Multi-year human demography keeps population bounded and healthy, recording births, marriages & deaths
   const longWorld = create("ecovara", 0);
-  for (let i = 0; i < 1000; i++) {
+  for (let i = 0; i < 3000; i++) {
     longWorld.time += day;
     population(longWorld);
     longWorld.events = [];
     const live = longWorld.humans.filter((h) => h.dead === undefined);
     assert.ok(live.length >= 4 && live.length <= 16, `day ${i}: ${live.length} humans`);
   }
+  const demo = humanDemographyStats(longWorld);
+  assert.ok(demo.marriages >= 1, "Marriages recorded cleanly across years");
+  assert.ok(demo.births >= 1, "Births recorded cleanly across years");
+  assert.ok(demo.deaths >= 1, "Natural deaths recorded cleanly across years");
   void dist;
   void humanPopulation;
+});
+
+test("4-hour seasons, woodland trees in Town area, rain shelter rules, seasonal farming & inventions", () => {
+  // 1. 4-hour season rotation (Summer -> Rainy -> Autumn -> Winter)
+  assert.deepEqual(seasons, ["Summer", "Rainy", "Autumn", "Winter"]);
+  const sw = create("ecovara", 0);
+  const seenSeasons = new Set<number>();
+  for (let i = 0; i < 4; i++) {
+    sw.time = i * seasonDuration + 100;
+    climate(sw);
+    seenSeasons.add(sw.season);
+  }
+  assert.equal(seenSeasons.size, 4, "All 4 seasons cycle every 4 real hours");
+  assert.equal(cropSeasonInfo(2).yieldMult, 3, "Autumn yields peak harvest");
+  assert.ok(
+    trees.some((t) => Math.hypot(t.x - townCenter.x, t.z - townCenter.z) < 18),
+    "Pre-Town woodland stands thick with trees before conversion",
+  );
+
+  // 2. In rain, villagers refuse outdoor work and shelter at home inside village OR under a tree outside
+  const rw = create("ecovara", 14 * 3600);
+  rw.weather = 3; // Rain
+  const outsideHunter = rw.humans.find((h) => h.role === "hunter")!;
+  const villageWorker = rw.humans.find((h) => h.role === "woodcutter")!;
+  Object.assign(outsideHunter, { x: 25, z: 25, path: [], plan: null, carrying: null, cool: {}, recent: [], next: rw.time, until: rw.time });
+  Object.assign(villageWorker, { x: 82, z: 32, path: [], plan: null, carrying: null, cool: {}, recent: [], next: rw.time, until: rw.time });
+  const refused = applyHumanAction(rw, villageWorker, { action: "gather", kind: "wood" });
+  assert.equal(refused.ok, false);
+  rw.humans = [outsideHunter, villageWorker];
+  for (let i = 0; i < 20; i++) {
+    rw.weather = 3;
+    rw.time++;
+    humanDecide(rw, outsideHunter, 1, [], rw.humans, () => {});
+    humanDecide(rw, villageWorker, 1, [], rw.humans, () => {});
+  }
+  assert.equal(outsideHunter.act, "Sheltering", "Outside villager seeks shelter under a tree in rain");
+  assert.match(outsideHunter.doing, /tree|home/i);
+  assert.equal(villageWorker.act, "Sheltering", "Village worker shelters indoors in rain");
+
+  // 3. Seasonal availability triggers inventions & boosts capacity
+  const iw = create("ecovara", 5 * 3600); // Rainy season (hour 5)
+  climate(iw);
+  iw.weather = 3;
+  iw.village.stock.stone = 10;
+  iw.village.stock.wood = 10;
+  const builder = iw.humans.find((h) => h.role === "builder")!;
+  for (let t = 0; t < 600 && !(iw.village.inventions ?? []).some((x) => x.id === "rain-cisterns"); t++) {
+    iw.time++;
+    builder.turn++;
+    iw.weather = 3;
+    builder.plan = null;
+    builder.path = [];
+    builder.next = iw.time;
+    builder.until = iw.time;
+    humanDecide(iw, builder, 1, [], iw.humans, () => {});
+  }
+  assert.ok((iw.village.inventions ?? []).length >= 1, "Villagers invent seasonal tools from available materials");
+  void humanPulse;
 });

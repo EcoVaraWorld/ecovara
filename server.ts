@@ -9,6 +9,7 @@ import { Store } from "./storage";
 import { Voice, WildMind } from "./mind";
 import { feedNote, tick, snapshot, type World } from "./world/sim";
 import { day } from "./world/species";
+import { humanDemographyStats } from "./world/human";
 import { part, moon, tide, sleepTime } from "./world/cycle";
 import { places, placeIds, offTrack, landmarkKeys } from "./world/places";
 import { villagePlaceIds, villagePlaces, villageStockCaps } from "./world/village";
@@ -697,6 +698,8 @@ const server = createServer(async (req, res) => {
         caps: villageStockCaps(w.village),
         buildings: w.village.buildings,
         nodes: w.village.nodes,
+        inventions: w.village.inventions ?? [],
+        stats: humanDemographyStats(w),
         places: villagePlaceIds.map((id) => villagePlaces[id]),
         humans: w.humans.filter((h) => h.dead === undefined),
       },

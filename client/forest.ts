@@ -27,15 +27,41 @@ export function forest(scene: T.Scene) {
     flatShading: true,
     side: T.DoubleSide,
   });
+  const canopy = new T.MeshLambertMaterial({
+    flatShading: true,
+    side: T.DoubleSide,
+  });
   const foliage = new T.MeshLambertMaterial({
     flatShading: true,
     side: T.DoubleSide,
   });
   const wind = { value: 0 },
-    power = { value: 1 };
+    power = { value: 1 },
+    seasonU = { value: 0 };
+  const addSeasonTint = (shader: { uniforms: Record<string, { value: unknown }>; fragmentShader: string }) => {
+    shader.uniforms.uSeason = seasonU;
+    shader.fragmentShader =
+      "uniform float uSeason;\n" +
+      shader.fragmentShader.replace(
+        "#include <color_fragment>",
+        `#include <color_fragment>
+float sLum = dot(diffuseColor.rgb, vec3(0.3, 0.58, 0.12));
+if (uSeason > 0.5 && uSeason < 1.5) {
+  diffuseColor.rgb *= vec3(0.84, 1.08, 0.88);
+} else if (uSeason >= 1.5 && uSeason < 2.5) {
+  vec3 aut = mix(vec3(0.78, 0.34, 0.11), vec3(0.96, 0.72, 0.20), clamp(sLum * 1.45, 0.0, 1.0));
+  diffuseColor.rgb = mix(diffuseColor.rgb, aut, 0.86);
+} else if (uSeason >= 2.5) {
+  vec3 win = mix(vec3(0.35, 0.47, 0.45), vec3(0.84, 0.90, 0.93), clamp(sLum * 1.35, 0.0, 1.0));
+  diffuseColor.rgb = mix(diffuseColor.rgb, win, 0.72);
+}`,
+      );
+  };
+  canopy.onBeforeCompile = (shader) => addSeasonTint(shader);
   foliage.onBeforeCompile = (shader) => {
     shader.uniforms.clock = wind;
     shader.uniforms.power = power;
+    addSeasonTint(shader);
     shader.vertexShader =
       "uniform float clock;uniform float power;\n" +
       shader.vertexShader.replace(
@@ -99,7 +125,7 @@ transformed.y -= power * sway * 0.016 * abs(sin(gust));`,
   scene.add(land);
   const chunks = new Map<
     number,
-    { b: Batch; f: Batch; x: number; z: number }
+    { b: Batch; c: Batch; f: Batch; x: number; z: number }
   >();
   function chunk(x: number, z: number) {
     const i = Math.floor(x / 18),
@@ -108,6 +134,7 @@ transformed.y -= power * sway * 0.016 * abs(sin(gust));`,
     if (!chunks.has(key))
       chunks.set(key, {
         b: new Batch(matte),
+        c: new Batch(canopy),
         f: new Batch(foliage),
         x: i * 18 + 9,
         z: j * 18 + 9,
@@ -161,7 +188,7 @@ transformed.y -= power * sway * 0.016 * abs(sin(gust));`,
     }
   }
   function tree(x: number, z: number, k: number, s: number) {
-    const { b, f } = chunk(x, z),
+    const { b, c, f } = chunk(x, z),
       y = ground(x, z),
       h = s * (k === 3 ? 6 : 7.4),
       wood = pick(bark, hash(x, z)),
@@ -249,7 +276,7 @@ transformed.y -= power * sway * 0.016 * abs(sin(gust));`,
         );
       const cx = x + dx + lean,
         cz = z + dz;
-      b.add(
+      c.add(
         "round",
         pick(lush, hash(j, x, z)),
         cx,
@@ -263,7 +290,7 @@ transformed.y -= power * sway * 0.016 * abs(sin(gust));`,
         0.06,
       );
       for (let i = 0; i < 3; i++)
-        b.add(
+        c.add(
           "ball",
           pick(lush, hash(j, z, i)),
           cx + s * Math.sin(i * 2.1),
@@ -338,6 +365,8 @@ transformed.y -= power * sway * 0.016 * abs(sin(gust));`,
         [98, 23],
         [85, 17],
         [75, 18],
+        [102, 29],
+        [104, 38],
       ].some(([hx, hz]) => Math.hypot(x - hx, z - hz) < 3.4)
     )
       continue;
@@ -492,10 +521,11 @@ transformed.y -= power * sway * 0.016 * abs(sin(gust));`,
     cliff.add("round", pick(rock, hash(i, 45)), x, y, z, r, 2.21, r, 0.17, i);
     cliff.add("ball", "#578331", x, y + 1.5, z + 0.34, r, 0.68, r);
   }
-  for (const { b, f } of chunks.values()) {
+  for (const { b, c, f } of chunks.values()) {
     b.flush();
+    c.flush();
     f.flush();
-    scene.add(b.root, f.root);
+    scene.add(b.root, c.root, f.root);
   }
   const horizon = new Batch(matte);
   for (let i = 0; i < 82; i++) {
@@ -514,16 +544,18 @@ transformed.y -= power * sway * 0.016 * abs(sin(gust));`,
     season: number,
     compact: boolean,
   ) => {
-    // 0 clear, 1 breezy, 2 mist, 3 rain, 4 storm, 5 heat
+    // 0 clear, 1 breezy, 2 mist, 3 rain, 4 storm, 5 heat | seasons: 0 Summer, 1 Rainy, 2 Autumn, 3 Winter
     wind.value = t * ([1.2, 2.6, 0.7, 2.7, 4.1, 0.55][weather] ?? 1.2);
     power.value = [0.85, 2.1, 0.45, 2.4, 4.2, 0.35][weather] ?? 0.85;
+    seasonU.value = season;
     terrainMat.color.set(
-      season === 1 ? "#ffdc94" : season === 3 ? "#ffe3b8" : "#ffffff",
+      ["#ffffff", "#c2e8cd", "#f2cb94", "#cde0ec"][season] ?? "#ffffff",
     );
-    for (const { b, f, x, z } of chunks.values()) {
+    for (const { b, c, f, x, z } of chunks.values()) {
       const d = Math.hypot(camera.position.x - x, camera.position.z - z);
       f.root.visible = d < (compact ? 25 : 49) && camera.position.y < 55;
       b.root.visible = d < (compact ? 72 : 145) + camera.position.y * 1.65;
+      c.root.visible = b.root.visible;
     }
   };
 }

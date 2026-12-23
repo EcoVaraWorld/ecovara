@@ -265,6 +265,7 @@ nav svg {
 .profile {
   left: 34px;
   bottom: 28px;
+  max-width: min(440px, calc(50vw - 205px));
 }
 .track,
 .who {
@@ -272,6 +273,21 @@ nav svg {
   gap: 15px;
   align-items: center;
   text-align: left;
+  min-width: 0;
+}
+.track > div {
+  min-width: 0;
+}
+.track > div > span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 900px) {
+  .profile {
+    max-width: calc(100vw - 32px);
+  }
 }
 .track {
   text-shadow: 0 2px 8px #031309;
@@ -888,6 +904,51 @@ progress::-webkit-progress-value {
   height: 100%;
   background: linear-gradient(90deg, #ffcf6a, #8fd6a8);
   border-radius: 999px;
+}
+.demo-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin: 8px 0 6px;
+}
+.demo-pill {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  background: #ffffff10;
+  border: 1px solid #ffffff1a;
+  border-radius: 10px;
+  padding: 6px 9px;
+  font-size: 11px;
+  color: #c2d4ca;
+}
+.demo-pill strong {
+  font-size: 14px;
+  color: #8fd6a8;
+  font-variant-numeric: tabular-nums;
+}
+.invention-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 6px 0 12px;
+}
+.invention-card {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  background: #ffffff10;
+  border: 1px solid #ffffff1c;
+  border-radius: 11px;
+  padding: 7px 10px;
+  font-size: 12px;
+}
+.invention-card strong {
+  color: #ffdf9d;
+}
+.invention-card small {
+  color: #c2d4ca;
 }
 aside.roadmap {
   top: 50%;

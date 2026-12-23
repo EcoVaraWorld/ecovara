@@ -125,9 +125,7 @@ for (let i = 0; i < 2800; i++) {
     Math.hypot(x - 46, z - 25) < 12 ||
     Math.hypot(x + 11, z + 14) < 6 ||
     Math.hypot(x - villageCenter.x, z - villageCenter.z) < 22 ||
-    Math.hypot(x - townCenter.x, z - townCenter.z) < 22 ||
-    villagePathDist(x, z) < 1.9 ||
-    townRoadDist(x, z) < 1.9
+    villagePathDist(x, z) < 1.9
   )
     continue;
   trees.push({
@@ -135,6 +133,18 @@ for (let i = 0; i < 2800; i++) {
     z,
     s: 0.58 + hash("scale", i) * 1.15,
     kind: Math.hypot(x + 36, z - 17) < 16 ? 3 : i % 7,
+  });
+}
+// Dense untouched woodland covering the eastern terrain (future Town grounds before clearing)
+for (let i = 2800; i < 3360; i++) {
+  const x = 110 + hash("tx", i) * 46,
+    z = hash("tz", i) * 210 - 105;
+  if (shore(x, z) < 1.4 || Math.hypot(x - villageCenter.x, z - villageCenter.z) < 23) continue;
+  trees.push({
+    x,
+    z,
+    s: 0.65 + hash("scale", i) * 1.15,
+    kind: i % 7 === 3 ? 1 : i % 7,
   });
 }
 export const pools: Point[] = [],
