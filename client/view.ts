@@ -938,6 +938,16 @@ void main(){
             0.05,
             0.05,
           );
+          fx.add(
+            "ball",
+            "#76cfff",
+            h.x + Math.sin(h.angle + 0.35) * 0.55,
+            y + 0.58 - drop * 0.4,
+            h.z + Math.cos(h.angle + 0.35) * 0.55,
+            0.045,
+            0.06,
+            0.045,
+          );
         } else if (h.act === "Hunting" && h.moving) {
           const dash = (t * 2.5 + h.id) % 1;
           fx.add(

@@ -527,22 +527,77 @@ export function drawVillage(
     const ratio = node.amount / Math.max(1, node.max);
     b.parent = transform(node.at.x, ny, node.at.z, 0, 0, 0, 1);
     if (node.kind === "crops") {
-      // Seasonal crops: dark tilled soil -> sprouts -> seasonal ripe harvest (golden squash in Autumn, frosty greens in Winter)
-      b.add("box", season === 3 ? "#5e574e" : "#4e3924", 0, 0.07, 0, 1.75, 0.14, 1.3);
-      for (const r of [-0.36, 0, 0.36]) {
-        b.add("box", "#3e2c1b", 0, 0.14, r, 1.6, 0.04, 0.16);
-      }
-      if (node.amount > 0) {
-        const ripe = node.amount >= node.max;
-        const h = ripe ? (season === 3 ? 0.34 : 0.68) : 0.2 + 0.36 * ratio;
-        const c1 = ripe ? cropInfo.ripeColor : cropInfo.sproutColor;
-        const c2 = ripe ? cropInfo.ripeColor : cropInfo.sproutColor;
-        for (const ox of [-0.52, 0, 0.52]) {
-          const sway = Math.sin(t * 2.1 + ox + node.at.x) * (ripe ? 0.07 : 0.025);
-          b.add("leaf", c1, ox, 0.15, -0.26, 0.24, h, 0.25, 0.3 + sway, ox * 2);
-          b.add("leaf", c2, ox, 0.15, 0.22, 0.24, h, 0.25, 0.3 + sway, ox * 2 + 1);
-          if (ripe && season === 2) {
-            b.add("ball", "#e37e24", ox, 0.2, 0, 0.16, 0.13, 0.16);
+      const cropIdx = Number(node.id.split("-")[1] ?? 1) - 1;
+      const isFruit = node.variety === "fruit" || cropIdx >= 4;
+      if (isFruit) {
+        // Orchard fruit bush / dwarf fruit tree plot inside Edge Gardens
+        b.add("round", season === 3 ? "#5a534a" : "#4a3622", 0, 0.08, 0, 1.55, 0.16, 1.45);
+        for (const [cx, cz] of [[-0.68, -0.58], [0.68, -0.58], [-0.68, 0.58], [0.68, 0.58]]) {
+          b.add("stem", timberDark, cx, 0.18, cz, 0.06, 0.36, 0.06);
+        }
+        if (node.amount === 0 && node.regrowAt > 0) {
+          b.add("ball", "#7f9c54", 0, 0.22, 0, 0.16, 0.14, 0.16);
+        } else if (node.amount > 0) {
+          const trunkH = 0.45 + 0.55 * ratio;
+          b.add("stem", timberDark, 0, trunkH * 0.5, 0, 0.14, trunkH, 0.14);
+          const sway = Math.sin(t * 1.6 + node.at.x) * 0.03;
+          const bushR = 0.42 + 0.46 * ratio;
+          const leafC = node.amount >= node.max ? "#3f8737" : cropInfo.sproutColor;
+          b.add("round", leafC, sway, trunkH + bushR * 0.45, 0, bushR * 1.2, bushR * 0.92, bushR * 1.15);
+          b.add("ball", "#579e43", -0.22 + sway, trunkH + bushR * 0.72, 0.16, bushR * 0.72, bushR * 0.65, bushR * 0.72);
+          if (node.amount >= 2 && node.amount < 4) {
+            for (const [bx, by, bz] of [[-0.25, 0.38, 0.28], [0.28, 0.46, -0.2], [0.05, 0.62, 0.24]]) {
+              b.add("ball", "#fff1de", bx + sway, trunkH + by * ratio, bz, 0.07, 0.07, 0.07);
+            }
+          }
+          if (node.amount >= 3) {
+            const fruits = node.amount >= node.max ? 6 : 3;
+            const spots: [number, number, number][] = [
+              [-0.36, 0.25, 0.34],
+              [0.34, 0.35, 0.28],
+              [0.02, 0.58, 0.38],
+              [-0.28, 0.52, -0.32],
+              [0.3, 0.22, -0.34],
+              [-0.08, 0.18, 0.44],
+            ];
+            for (let f = 0; f < fruits; f++) {
+              const [fxp, fyp, fzp] = spots[f]!;
+              b.add("ball", cropInfo.fruitColor, fxp + sway, trunkH + fyp * ratio, fzp, 0.11, 0.11, 0.11);
+            }
+          }
+        }
+      } else {
+        // Raised seasonal vegetable bed (Sun Maize, Monsoon Taro, Autumn Squash, Frost Turnips & Carrots)
+        b.add("box", season === 3 ? "#5e574e" : "#4e3924", 0, 0.07, 0, 1.75, 0.14, 1.3);
+        for (const r of [-0.36, 0, 0.36]) {
+          b.add("box", "#3e2c1b", 0, 0.14, r, 1.6, 0.04, 0.16);
+        }
+        if (node.amount === 0 && node.regrowAt > 0) {
+          for (const ox of [-0.48, 0, 0.48]) {
+            b.add("ball", "#7cb356", ox, 0.18, 0, 0.07, 0.06, 0.07);
+          }
+        } else if (node.amount > 0) {
+          const ripe = node.amount >= node.max;
+          const h = ripe ? (season === 3 ? 0.44 : 0.72) : 0.2 + 0.42 * ratio;
+          const c1 = ripe ? cropInfo.ripeColor : cropInfo.sproutColor;
+          for (const ox of [-0.52, 0, 0.52]) {
+            const sway = Math.sin(t * 2.1 + ox + node.at.x) * (ripe ? 0.07 : 0.025);
+            b.add("leaf", c1, ox, 0.15, -0.26, 0.24, h, 0.25, 0.3 + sway, ox * 2);
+            b.add("leaf", cropInfo.sproutColor, ox, 0.15, 0.22, 0.24, h, 0.25, 0.3 + sway, ox * 2 + 1);
+            if (node.amount >= 3) {
+              if (season === 0) {
+                b.add("stem", "#f2c94c", ox, 0.42, 0, 0.08, 0.26, 0.08);
+                b.add("ball", "#dc4b34", ox + 0.14, 0.23, 0.18, 0.09, 0.09, 0.09);
+              } else if (season === 1) {
+                b.add("round", "#68b849", ox, 0.26, 0, 0.18, 0.12, 0.18);
+              } else if (season === 2) {
+                b.add("ball", "#e37e24", ox, 0.21, 0, 0.16, 0.13, 0.16);
+              } else {
+                // Winter Frost Turnips, Cabbages & bright root bulbs
+                b.add("round", "#92cca4", ox, 0.21, -0.14, 0.16, 0.13, 0.16);
+                b.add("ball", ox === 0 ? "#c88ec9" : "#e8782c", ox, 0.19, 0.16, 0.1, 0.11, 0.1);
+              }
+            }
           }
         }
       }

@@ -151,6 +151,8 @@ export type ResourceNode = {
   amount: number;
   max: number;
   regrowAt: number;
+  tendedAt?: number;
+  variety?: "veg" | "fruit";
 };
 
 export type VillageStock = {
@@ -190,12 +192,48 @@ export type VillageState = {
 export function cropSeasonInfo(season: number) {
   // 0 Summer, 1 Rainy, 2 Autumn, 3 Winter
   if (season === 1)
-    return { name: "Monsoon Taro", yieldMult: 2, regrowHours: 3.5, sproutColor: "#4ca64a", ripeColor: "#89cb4b" };
+    return {
+      name: "Monsoon Taro & Guavas",
+      veg: "Monsoon Taro",
+      fruit: "Sweet Guavas",
+      yieldMult: 2,
+      regrowHours: 0.9,
+      sproutColor: "#4ca64a",
+      ripeColor: "#89cb4b",
+      fruitColor: "#dfde42",
+    };
   if (season === 2)
-    return { name: "Autumn Squash & Wheat", yieldMult: 3, regrowHours: 6, sproutColor: "#b8963c", ripeColor: "#e28a32" };
+    return {
+      name: "Autumn Squash & Apples",
+      veg: "Autumn Squash",
+      fruit: "Crisp Apples",
+      yieldMult: 3,
+      regrowHours: 1.4,
+      sproutColor: "#b8963c",
+      ripeColor: "#e28a32",
+      fruitColor: "#d93b2b",
+    };
   if (season === 3)
-    return { name: "Frost Turnips", yieldMult: 1, regrowHours: 12, sproutColor: "#6d9c8d", ripeColor: "#b7ccc1" };
-  return { name: "Sun Maize", yieldMult: 2, regrowHours: 5, sproutColor: "#63ab3f", ripeColor: "#e6c347" };
+    return {
+      name: "Frost Turnips & Winter Oranges",
+      veg: "Frost Turnips",
+      fruit: "Winter Oranges",
+      yieldMult: 2,
+      regrowHours: 1.8,
+      sproutColor: "#6aa87e",
+      ripeColor: "#a2d6b6",
+      fruitColor: "#f07a24",
+    };
+  return {
+    name: "Sun Maize & Mangoes",
+    veg: "Sun Maize",
+    fruit: "Golden Mangoes",
+    yieldMult: 2,
+    regrowHours: 1.2,
+    sproutColor: "#63ab3f",
+    ripeColor: "#e6c347",
+    fruitColor: "#ff9e24",
+  };
 }
 
 export function hasInvention(v: { inventions?: VillageInvention[] }, id: string) {
@@ -314,12 +352,13 @@ export function createVillage(seed: string): VillageState {
   ];
 
   const nodes: ResourceNode[] = [];
+  const cropStagger = [3, 5, 2, 4, 3, 5];
   for (const group of NODE_SEEDS) {
     group.pts.forEach(([x, z], i) => {
       const at = group.kind === "crops" ? p(x, z) : landSpot(p(x, z));
       const initial =
         group.kind === "crops"
-          ? Math.max(1, (i * 2 + Math.floor(hash(seed, "crop", i) * 3)) % (group.max + 1))
+          ? cropStagger[i % cropStagger.length]!
           : Math.max(
               3,
               Math.round(group.max * (0.72 + 0.28 * hash(seed, group.kind, i))),
@@ -330,7 +369,10 @@ export function createVillage(seed: string): VillageState {
         at,
         amount: initial,
         max: group.max,
-        regrowAt: initial < group.max ? 2400 * (i + 1) : 0,
+        regrowAt: initial < group.max ? 900 * (i + 1) : 0,
+        ...(group.kind === "crops"
+          ? { variety: (i < 4 ? "veg" : "fruit") as "veg" | "fruit", tendedAt: 0 }
+          : {}),
       });
     });
   }
@@ -455,12 +497,12 @@ export function villageEnvTick(
       node.amount = Math.min(node.max, node.amount + 1);
       const baseH =
         node.kind === "crops"
-          ? cropInfo.regrowHours * (hasInvention(v, "sun-irrigation") ? 0.78 : 1)
+          ? cropInfo.regrowHours * (hasInvention(v, "sun-irrigation") ? 0.72 : 1)
           : season === 1 || weather === 3
-            ? 5
+            ? 1.5
             : season === 3
-              ? 11
-              : 8;
+              ? 2.4
+              : 1.8;
       node.regrowAt =
         node.amount < node.max ? time + Math.round(baseH * rainBoost * 3600) : 0;
     }

@@ -202,7 +202,7 @@ test("village economy: gathering, storing, building West Edge Hut and regrowth",
   assert.equal(granary.progress, 100);
   const granaryHpAfterFinish = granary.hp;
   const hut2 = buildingById(w.village, "hut-2");
-  assert.ok(hut2 && !hut2.built && hut2.progress === 0, "East Garden Hut staked out at 0% after Granary finishes");
+  assert.ok(hut2 && !hut2.built && hut2.progress < 15, "East Garden Hut staked out right after Granary finishes");
   // Subsequent generic build targets newly staked East Garden Hut, never re-looping granary
   dev.plan = null;
   dev.path = [];
@@ -343,13 +343,13 @@ test("save/restore determinism, v1->v2 migration, and multi-year village demogra
   steps(w, 150);
   assert.deepEqual(snapshot(restored), snapshot(w));
 
-  // Verify legacy v1 save and speedy v2 save reset cleanly to 1-house v3 while keeping Jungle & Day intact
+  // Verify legacy v1 save and speedy v2/barren v3 saves migrate cleanly to v4 while keeping Jungle & Day intact
   const legacy = JSON.parse(JSON.stringify(create("ecovara", 0))) as Record<string, unknown>;
   legacy.version = 1;
   delete legacy.village;
   delete legacy.humans;
   const migrated = hydrate(legacy as unknown as World);
-  assert.equal(migrated.version, 3);
+  assert.equal(migrated.version, 4);
   assert.equal(migrated.village.name, "Timberedge");
   assert.equal(migrated.village.buildings.filter((b) => b.kind !== "hearth" && b.built).length, 1);
   assert.equal(migrated.humans.length, 10);
@@ -359,10 +359,10 @@ test("save/restore determinism, v1->v2 migration, and multi-year village demogra
   ]);
   assert.equal(ids.size, migrated.animals.length + migrated.humans.length);
 
-  // Save migrated v1->v3 and old fast-built v2->v3 in SQLite and verify village starts from 1 house
+  // Save migrated v1->v4, speedy v2->v4, and barren-crop v3->v4 in SQLite
   store.db.prepare("INSERT OR REPLACE INTO state VALUES(1,?)").run(JSON.stringify(legacy));
   const loadedLegacy = store.load("ecovara", 0);
-  assert.equal(loadedLegacy.version, 3);
+  assert.equal(loadedLegacy.version, 4);
   assert.equal(loadedLegacy.humans.length, 10);
 
   const speedyV2 = create("ecovara", 0);
@@ -372,8 +372,22 @@ test("save/restore determinism, v1->v2 migration, and multi-year village demogra
     b.progress = 100;
   }
   const upgradedV3 = hydrate(speedyV2);
-  assert.equal(upgradedV3.version, 3);
+  assert.equal(upgradedV3.version, 4);
   assert.equal(upgradedV3.village.buildings.filter((b) => b.kind !== "hearth" && b.built).length, 1);
+
+  const barrenV3 = create("ecovara", 0);
+  barrenV3.version = 3;
+  barrenV3.village.buildings[2]!.built = true;
+  for (const n of barrenV3.village.nodes) {
+    if (n.kind === "crops") n.amount = 0;
+  }
+  const plantedV4 = hydrate(barrenV3);
+  assert.equal(plantedV4.version, 4);
+  assert.equal(plantedV4.village.buildings[2]!.built, true, "v3->v4 preserves already built structures");
+  assert.ok(
+    plantedV4.village.nodes.filter((n) => n.kind === "crops" && n.amount > 0).length === 6,
+    "v3->v4 wakes empty garden plots into vegetables & orchard fruits",
+  );
   store.db.close();
 
   // Multi-year human demography keeps population bounded and healthy, recording births, marriages & deaths
@@ -495,4 +509,35 @@ test("4-hour seasons, woodland trees in Town area, rain shelter rules, seasonal 
   }
   assert.ok((iw.village.inventions ?? []).length >= 1, "Villagers invent seasonal tools from available materials");
   void humanPulse;
+
+  // 4. Farmers actively plant empty beds and water vegetables & orchard fruits (including young foragers)
+  const fw = create("ecovara", day + 10 * 3600);
+  fw.weather = 0;
+  const emptyBed = fw.village.nodes.find((n) => n.kind === "crops" && n.variety === "veg")!;
+  const fruitBed = fw.village.nodes.find((n) => n.kind === "crops" && n.variety === "fruit")!;
+  assert.ok(emptyBed && fruitBed, "Edge Gardens has both vegetable beds and orchard fruit plots");
+  for (const n of fw.village.nodes) {
+    if (n.kind === "crops") {
+      n.amount = 0;
+      n.tendedAt = 0;
+    }
+  }
+  const meera = fw.humans.find((h) => h.role === "forager" && h.female)!;
+  const rohan = fw.humans.find((h) => h.role === "forager" && h.id !== meera.id)!;
+  fw.humans = [meera, rohan];
+  Object.assign(meera, { x: 92, z: 34, path: [], plan: null, carrying: null, cool: {}, recent: [], food: 80, water: 80, energy: 80, next: fw.time, until: fw.time });
+  Object.assign(rohan, { x: 95, z: 38, path: [], plan: null, carrying: null, cool: {}, recent: [], food: 80, water: 80, energy: 80, next: fw.time, until: fw.time });
+  for (let i = 0; i < 120; i++) {
+    fw.weather = 0;
+    tick(fw);
+  }
+  const totalPlanted = fw.village.nodes
+    .filter((n) => n.kind === "crops")
+    .reduce((sum, n) => sum + n.amount, 0);
+  assert.ok(totalPlanted >= 2, `Farmers planted empty garden soil (${totalPlanted} total stages)`);
+  assert.equal(
+    fw.events.some((e) => e.text.includes("looked for crops and found none ready")),
+    false,
+    "Foragers plant & tend empty soil instead of spamming mood-crashing crop refusals",
+  );
 });

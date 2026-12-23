@@ -162,7 +162,7 @@ export type HistoryPoint = {
   note?: string;
 };
 export type World = {
-  version: 1 | 2 | 3;
+  version: 1 | 2 | 3 | 4;
   seed: string;
   time: number;
   origin: number;
@@ -344,7 +344,7 @@ function seedBamboo(w: World) {
 export function create(seed: string, origin: number) {
   const w: World = {
     seed,
-    version: 3,
+    version: 4,
     origin,
     time: 0,
     nextId: 1,
@@ -1980,6 +1980,25 @@ export function hydrate(w: World) {
       h.next = w.time;
     }
   }
-  w.version = 3;
+  if ((w.version ?? 1) < 4) {
+    // Seed bare/stalled Edge Gardens beds into active vegetable & orchard fruit growth without losing buildings or newborns
+    const cropStagger = [2, 4, 1, 3, 3, 5];
+    let cropIdx = 0;
+    for (const node of w.village.nodes) {
+      if (node.kind === "crops") {
+        const idx = cropIdx++;
+        if (!node.variety) node.variety = idx < 4 ? "veg" : "fruit";
+        if (node.amount < 1 || node.regrowAt > w.time + 3600) {
+          node.amount = cropStagger[idx % cropStagger.length]!;
+          node.tendedAt = 0;
+          node.regrowAt = node.amount < node.max ? w.time + 600 * (idx + 1) : 0;
+        }
+      } else if (node.amount === 0 && node.regrowAt > w.time + 5400) {
+        node.amount = 2;
+        node.regrowAt = w.time + 1200;
+      }
+    }
+  }
+  w.version = 4;
   return w;
 }

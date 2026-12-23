@@ -81,6 +81,7 @@ export type HumanPlan = {
     | "eat"
     | "drink"
     | "gather"
+    | "farm"
     | "store"
     | "build"
     | "guard"
@@ -106,6 +107,7 @@ export type HumanCommand =
   | { action: "eat" }
   | { action: "drink" }
   | { action: "gather"; kind: ResourceKind }
+  | { action: "farm" }
   | { action: "store" }
   | { action: "build"; buildingId?: string }
   | { action: "guard" }
@@ -699,7 +701,11 @@ export function applyHumanAction(
           "Too rainy to gather outdoors right now.",
           `${h.name} stayed out of the rain instead of gathering ${req.kind}.`,
         );
-      const ready = w.village.nodes.filter((n) => n.kind === req.kind && n.amount > 0);
+      const ready = w.village.nodes.filter(
+        (n) =>
+          n.kind === req.kind &&
+          (req.kind === "crops" && w.village.stock.food >= 16 ? n.amount >= Math.min(n.max, 4) : n.amount > 0),
+      );
       const node = nearest(h, ready.map((n) => ({ ...n.at, node: n })))?.node;
       if (!node)
         return refuseHuman(
@@ -736,6 +742,40 @@ export function applyHumanAction(
       }
       remember(h, "gather:" + req.kind);
       h.lastResult = "gathering";
+      return { ok: true };
+    }
+    case "farm": {
+      if (w.weather === 3 || w.weather === 4)
+        return refuseHuman(
+          w,
+          h,
+          "Too rainy to tend Edge Gardens right now.",
+          `${h.name} stayed out of the rain instead of tending the gardens.`,
+        );
+      const plots = w.village.nodes
+        .filter((n) => n.kind === "crops" && n.amount < n.max && (n.tendedAt ?? 0) <= w.time - 240)
+        .sort((a, b) => a.amount - b.amount || dist(h, a.at) - dist(h, b.at));
+      const plot = plots[0];
+      if (!plot)
+        return refuseHuman(
+          w,
+          h,
+          "All garden vegetables and fruit beds are already thriving.",
+          `${h.name} checked Edge Gardens and found every bed healthy.`,
+        );
+      const standAt = workStandSpot(plot.at, 0.98, h);
+      const seasonInfo = cropSeasonInfo(w.season);
+      const label = plot.variety === "fruit" ? seasonInfo.fruit : seasonInfo.veg;
+      const taskText = plot.amount === 0 ? `Planting ${label}` : `Watering & tending ${label}`;
+      if (dist(h, plot.at) > 2.2 || dist(h, plot.at) < 0.72) {
+        if (!startHumanWalk(w, h, "farm", standAt, "Tending", `Heading to Edge Gardens for ${label}`, { nodeId: plot.id }))
+          return refuseHuman(w, h, "Cannot reach Edge Gardens.", `${h.name} could not reach Edge Gardens.`);
+      } else {
+        facePoint(h, plot.at);
+        startHumanDo(w, h, "farm", 35, "Tending", taskText, { nodeId: plot.id });
+      }
+      remember(h, "farm");
+      h.lastResult = "farming";
       return { ok: true };
     }
     case "store": {
@@ -939,14 +979,50 @@ function completeHumanPlan(
       humanNote(w, h, `${h.name} drank cool water at Stone Well.`);
       break;
     }
+    case "farm": {
+      const node = v.nodes.find((n) => n.id === plan.nodeId);
+      if (node && node.kind === "crops" && node.amount < node.max) {
+        const wasEmpty = node.amount === 0;
+        if (v.stock.water > 0) v.stock.water = Math.max(0, v.stock.water - 1);
+        const seasonInfo = cropSeasonInfo(w.season);
+        node.amount = Math.min(node.max, node.amount + 1);
+        node.tendedAt = w.time;
+        node.regrowAt =
+          node.amount < node.max
+            ? w.time + Math.round(seasonInfo.regrowHours * 3600)
+            : 0;
+        const label = node.variety === "fruit" ? seasonInfo.fruit : seasonInfo.veg;
+        boost("Curiosity", 6);
+        boost("Social", 4);
+        h.thought = wasEmpty
+          ? `Fresh ${label.toLowerCase()} seeds in dark soil.`
+          : `New leaves and fruit growing nicely at Edge Gardens.`;
+        h.thoughtAt = w.time;
+        if (wasEmpty || node.amount === node.max) {
+          humanFeedNote(
+            w,
+            h,
+            wasEmpty
+              ? `Planted ${label} at Edge Gardens.`
+              : `Grew ripe ${label} at Edge Gardens.`,
+          );
+        } else {
+          humanNote(w, h, `${h.name} watered ${label} (${node.amount}/${node.max}) at Edge Gardens.`);
+        }
+        lifted = true;
+      }
+      break;
+    }
     case "gather": {
       const node = v.nodes.find((n) => n.id === plan.nodeId);
       if (node && node.amount > 0) {
-        const take = Math.min(node.amount, node.kind === "crops" ? 2 : 3);
+        const leaveSprout = node.kind === "crops" && v.stock.food >= 16 && node.amount >= 3 ? 1 : 0;
+        const maxPick = node.kind === "crops" ? Math.max(1, node.amount - leaveSprout) : node.amount;
+        const take = Math.min(maxPick, node.kind === "crops" ? 3 : 3);
         node.amount -= take;
         const seasonInfo = cropSeasonInfo(w.season);
         if (!node.regrowAt) {
-          const hrs = node.kind === "crops" ? seasonInfo.regrowHours : 6;
+          const hrs = node.kind === "crops" ? seasonInfo.regrowHours : 1.8;
           node.regrowAt = w.time + Math.round(hrs * 3600);
         }
         const toolBonus =
@@ -959,10 +1035,11 @@ function completeHumanPlan(
             : take + toolBonus;
         h.carrying = { kind: stockKind, amount };
         boost("Curiosity", 6);
+        const harvestLabel = node.variety === "fruit" ? seasonInfo.fruit : seasonInfo.veg;
         if (node.kind === "wood" && node.amount === 0) {
           humanFeedNote(w, h, `Felled a timber tree near ${v.name}.`);
-        } else if (node.kind === "crops" && node.amount === 0) {
-          humanFeedNote(w, h, `Harvested ${seasonInfo.name} at Edge Gardens.`);
+        } else if (node.kind === "crops") {
+          humanFeedNote(w, h, `Harvested ${harvestLabel} at Edge Gardens.`);
         } else {
           humanNote(w, h, `${h.name} gathered ${amount} ${node.kind} for ${v.name}.`);
         }
@@ -1263,6 +1340,7 @@ export function humanDecide(
                 : "Gathering herbs",
           45,
         ],
+        farm: ["Tending", "Tending Edge Gardens", 35],
         store: ["Carrying", `Storing ${h.carrying?.kind ?? "goods"}`, 12],
         build: [
           "Building",
@@ -1284,7 +1362,7 @@ export function humanDecide(
       };
       const entry = durations[plan.action];
       if (entry) {
-        if (plan.action === "gather" && plan.nodeId) {
+        if ((plan.action === "gather" || plan.action === "farm") && plan.nodeId) {
           const n = w.village.nodes.find((x) => x.id === plan.nodeId);
           if (n) facePoint(h, n.at);
         } else if (plan.action === "build" && plan.buildingId) {
@@ -1488,31 +1566,51 @@ export function humanDecide(
       }
     }
 
+    const hasWood = v.nodes.some((n) => n.kind === "wood" && n.amount > 0);
     if (
+      hasWood &&
       (h.role === "woodcutter" || (v.stock.wood < 10 && activeChoppers < 2)) &&
       v.stock.wood < caps.wood - 4 &&
       applyHumanAction(w, h, { action: "gather", kind: "wood" }).ok
     )
       return;
 
+    const hasStone = v.nodes.some((n) => n.kind === "stone" && n.amount > 0);
     if (
+      hasStone &&
       ((h.role === "builder" && v.stock.stone < 12) || (v.stock.stone < 8 && activeQuarriers < 2)) &&
       v.stock.stone < caps.stone - 4 &&
       applyHumanAction(w, h, { action: "gather", kind: "stone" }).ok
     )
       return;
 
+    const hasHerbs = v.nodes.some((n) => n.kind === "herbs" && n.amount > 0);
     if (
+      hasHerbs &&
       (h.role === "herbalist" || v.stock.herbs < 10) &&
       v.stock.herbs < caps.herbs - 2 &&
       applyHumanAction(w, h, { action: "gather", kind: "herbs" }).ok
     )
       return;
 
+    const hasRipeCrops = v.nodes.some(
+      (n) => n.kind === "crops" && (v.stock.food < 16 ? n.amount > 0 : n.amount >= Math.min(n.max, 4)),
+    );
     if (
+      hasRipeCrops &&
       (h.role === "forager" || v.stock.food < 44) &&
       v.stock.food < caps.food - 4 &&
       applyHumanAction(w, h, { action: "gather", kind: "crops" }).ok
+    )
+      return;
+
+    const needsTending = v.nodes.some(
+      (n) => n.kind === "crops" && n.amount < n.max && (n.tendedAt ?? 0) <= w.time - 240,
+    );
+    if (
+      needsTending &&
+      (h.role === "forager" || v.nodes.some((n) => n.kind === "crops" && n.amount === 0)) &&
+      applyHumanAction(w, h, { action: "farm" }).ok
     )
       return;
 
@@ -1521,6 +1619,12 @@ export function humanDecide(
       applyHumanAction(w, h, { action: "guard" }).ok
     )
       return;
+  } else if (
+    h.role === "forager" &&
+    v.nodes.some((n) => n.kind === "crops" && n.amount < n.max && (n.tendedAt ?? 0) <= w.time - 240) &&
+    applyHumanAction(w, h, { action: "farm" }).ok
+  ) {
+    return;
   }
 
   // 8. Socialize at Hearth Square in dusk/evening or when lonely
@@ -1593,6 +1697,18 @@ export function humanSettle(w: World) {
             }
           }
           if (h.act === "Quarrying" && dist(h, n.at) < 2.4) facePoint(h, n.at);
+        } else if (n.kind === "crops") {
+          const td = dist(h, n.at);
+          if (td < 0.92) {
+            const ang = td < 1e-4 ? (h.id % 6) + 0.5 : Math.atan2(h.z - n.at.z, h.x - n.at.x);
+            const nx = n.at.x + Math.cos(ang) * 1.06,
+              nz = n.at.z + Math.sin(ang) * 1.06;
+            if (allowed(p(nx, nz), "land")) {
+              h.x = nx;
+              h.z = nz;
+            }
+          }
+          if (h.act === "Tending" && dist(h, n.at) < 2.2) facePoint(h, n.at);
         }
       }
     }
