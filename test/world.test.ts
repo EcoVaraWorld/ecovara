@@ -154,16 +154,22 @@ test("weather and time use the regional clock", () => {
 test("weather fronts turn over within a viewing session", () => {
   const w = create("ecovara", day - 1);
   let prev = -1,
-    changes = 0;
+    changes = 0,
+    wetRun = 0,
+    maxWetRun = 0;
   const seen = new Set<number>();
   for (let n = 0; n < day; n += 480) {
     w.time = n;
     climate(w);
     if (prev !== -1 && w.weather !== prev) changes++;
+    assert.ok(!(w.weather === 4 && prev === 4), "storms do not repeat back-to-back");
+    wetRun = w.weather >= 3 ? wetRun + 1 : 0;
+    maxWetRun = Math.max(maxWetRun, wetRun);
     prev = w.weather;
     seen.add(w.weather);
   }
   assert.ok(changes >= 24, `only ${changes} weather changes in a day`);
+  assert.ok(maxWetRun <= 2, `wet run exceeded 2 fronts (${maxWetRun})`);
   assert.ok(seen.size >= 5);
   assert.ok(seen.has(3) || seen.has(4));
 });

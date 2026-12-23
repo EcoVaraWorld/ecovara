@@ -415,25 +415,46 @@ function recordHistory(w: World, noteText?: string) {
   w.history.push(pt);
   if (w.history.length > 96) w.history = w.history.slice(-96);
 }
+function rawFront(seed: string, bucket: number, season: number, hr: number) {
+  const v = hash(seed, "weather", bucket);
+  const rain = [0.14, 0.44, 0.22, 0.18][season] ?? 0.2;
+  return v < rain * 0.22
+    ? 4
+    : v < rain
+      ? 3
+      : (hr < 8 || season === 3) && v < rain + 0.22
+        ? 2
+        : season === 0 && hr > 10 && hr < 17 && v < 0.72
+          ? 5
+          : v > (season === 2 ? 0.52 : 0.68)
+            ? 1
+            : 0;
+}
+
 export function climate(w: World) {
   const t = w.time + w.origin,
-    h = hour(w),
-    // Weather turns over every eight minutes; 4 real hours = 1 ECOVARA season (Summer/Rainy/Autumn/Winter).
-    v = hash(w.seed, "weather", Math.floor(t / 480));
+    hr = hour(w),
+    b = Math.floor(t / 480);
+  // Weather turns over every eight minutes; 4 real hours = 1 ECOVARA season (Summer/Rainy/Autumn/Winter).
   w.season = Math.floor(t / seasonDuration) % 4;
-  const rain = [0.16, 0.64, 0.28, 0.22][w.season];
-  w.weather =
-    v < rain * 0.22
-      ? 4
-      : v < rain
-        ? 3
-        : (h < 8 || w.season === 3) && v < rain + 0.22
-          ? 2
-          : w.season === 0 && h > 10 && h < 17 && v < 0.72
-            ? 5
-            : v > (w.season === 2 ? 0.52 : 0.68)
-              ? 1
-              : 0;
+  let wx = rawFront(w.seed, b, w.season, hr);
+  if (wx >= 3 && b > 0) {
+    const prevT1 = (b - 1) * 480;
+    const prevT2 = (b - 2) * 480;
+    const p1Season = Math.floor(prevT1 / seasonDuration) % 4;
+    const p1Hr = (((prevT1 % day) + day) % day) / 3600;
+    const p2Season = Math.floor(prevT2 / seasonDuration) % 4;
+    const p2Hr = (((prevT2 % day) + day) % day) / 3600;
+    const prev1 = rawFront(w.seed, b - 1, p1Season, p1Hr);
+    const prev2 = b > 1 ? rawFront(w.seed, b - 2, p2Season, p2Hr) : 0;
+    // Cap continuous rain/storm streaks: no back-to-back Storms, max 2 consecutive wet fronts (~16 min)
+    if (prev1 >= 3 && prev2 >= 3) {
+      wx = hash(w.seed, "clear", b) < 0.55 ? 0 : 1;
+    } else if (wx === 4 && prev1 === 4) {
+      wx = 3;
+    }
+  }
+  w.weather = wx;
 }
 export function successor(w: World) {
   const current = w.animals.find((a) => a.id === w.fox);

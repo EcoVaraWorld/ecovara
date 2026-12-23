@@ -1360,7 +1360,26 @@ export function humanDecide(
   // 2a. Seasonal / availability-driven community inventions (runs even while sheltering)
   maybeInventForVillage(w, h);
 
-  // 2b. Rain & Storm shelter rule: never work outside in heavy rain — shelter at home or under nearest tree
+  // 2b. Eat stored granary food if hungry & sleep at night/exhausted even during rain
+  if (h.food < 46 && v.stock.food >= 2 && applyHumanAction(w, h, { action: "eat" }).ok) return;
+  if (((night && !watcherNight) || h.energy < 18) && h.energy < 90 && !h.carrying) {
+    const home = hutPoint(v, h.homeHut);
+    if (dist(h, home) > 1.2) {
+      if (startHumanWalk(w, h, "sleep", home, "Exploring", "Walking home to sleep")) return;
+    } else {
+      startHumanDo(
+        w,
+        h,
+        "sleep",
+        900,
+        "Sleeping",
+        "Asleep in " + (buildingById(v, h.homeHut)?.built ? buildingById(v, h.homeHut)!.name : "Hearth Shelter"),
+      );
+      return;
+    }
+  }
+
+  // 2c. Rain & Storm shelter rule: never work outside in heavy rain — shelter at home or under nearest tree
   if (raining && !h.carrying) {
     if (inVillage(h, 6)) {
       const shelterBld =
@@ -1390,9 +1409,8 @@ export function humanDecide(
     }
   }
 
-  // 3. Eat if hungry
+  // 3. Gather crops if hungry & granary was empty
   if (h.food < 46) {
-    if (v.stock.food >= 2 && applyHumanAction(w, h, { action: "eat" }).ok) return;
     if (applyHumanAction(w, h, { action: "gather", kind: "crops" }).ok) return;
   }
 
@@ -1404,7 +1422,7 @@ export function humanDecide(
   // 4. Sleep at night or when exhausted
   if (((night && !watcherNight) || h.energy < 18) && h.energy < 90) {
     const home = hutPoint(v, h.homeHut);
-    if (dist(h, home) > 2.8) {
+    if (dist(h, home) > 1.2) {
       if (startHumanWalk(w, h, "sleep", home, "Exploring", "Walking home to sleep")) return;
     } else {
       startHumanDo(
