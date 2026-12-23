@@ -1,12 +1,9 @@
 import * as T from "three";
 import { Batch, PI } from "./art";
 import {
-  clamp,
   ground,
   hash,
   shore,
-  townCenter,
-  townRoadDist,
   trees,
   villageCenter,
   villagePathDist,
@@ -64,8 +61,6 @@ transformed.y -= power * sway * 0.016 * abs(sin(gust));`,
         d = shore(x, z),
         trail = Math.abs(x - 3 * Math.sin(z * 0.224) - 0.4),
         vp = villagePathDist(x, z),
-        tr = Math.hypot(x - townCenter.x, z - townCenter.z),
-        td = townRoadDist(x, z),
         vr = Math.hypot(x - villageCenter.x, z - villageCenter.z),
         gardenD = Math.hypot(x - villagePlaces.garden.at.x, z - villagePlaces.garden.at.z);
       pos.push(x, h, z);
@@ -76,11 +71,11 @@ transformed.y -= power * sway * 0.016 * abs(sin(gust));`,
             ? "#d7b479"
             : gardenD < 4.4
               ? "#5e462d"
-              : vr < 6.2 || vp < 1.25 || tr < 7.5 || td < 1.25
+              : vr < 6.2 || vp < 1.25
                 ? "#b88c53"
                 : trail < 1.05
                   ? "#bb8b50"
-                  : vr < 22 || tr < 20
+                  : vr < 22
                     ? "#7ca042"
                     : Math.sin(0.31 * x) + Math.cos(0.21 * z) > 0
                       ? "#779632"

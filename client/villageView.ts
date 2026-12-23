@@ -1,5 +1,5 @@
 import { Batch, PI, transform } from "./art";
-import { ground, townCenter } from "../world/land";
+import { ground } from "../world/land";
 import { year } from "../world/species";
 import { villagePlaces } from "../world/village";
 import type { Snapshot, VisibleHuman } from "../world/sim";
@@ -120,15 +120,31 @@ export function drawHuman(
     b.add("stem", tunic, 0, -0.1, 0, 0.058, 0.2, 0.058);
     b.add("stem", skin, 0, -0.28, 0, 0.048, 0.22, 0.048);
 
-    // Tool or staff
+    // Role-authentic tools (only when empty-handed so carried wood/stone isn't mixed with tools)
     if (s === 1 && guarding) {
       b.line(timberDark, 0, -0.35, -0.05, 0, 0.45, 0.28, 0.024, "rod");
       if (h.act === "Defending") {
         b.add("ball", "#ffaa3b", 0, 0.48, 0.3, 0.07, 0.09, 0.07);
       }
-    } else if (s === 1 && (h.act === "Chopping" || h.act === "Building" || h.act === "Quarrying")) {
-      b.line(timberMid, 0, -0.32, 0, 0, -0.35, 0.34, 0.022, "rod");
-      b.add("box", "#9ea6ad", 0, -0.35, 0.35, 0.06, 0.11, 0.09);
+    } else if (s === 1 && !h.carrying && h.act === "Chopping") {
+      // Woodcutter steel axe: slim handle + wedge iron axe head & shiny cutting edge
+      b.line("#4d311e", 0, -0.31, 0, 0, -0.36, 0.42, 0.019, "rod");
+      b.add("box", "#bcc6cf", 0, -0.4, 0.39, 0.035, 0.14, 0.11);
+      b.add("box", "#edf3f7", 0, -0.42, 0.44, 0.02, 0.15, 0.03);
+    } else if (s === 1 && !h.carrying && h.act === "Quarrying") {
+      // Stone miner iron pickaxe: long grip + curved twin-spike steel head
+      b.line("#6e533c", 0, -0.32, 0, 0, -0.35, 0.44, 0.019, "rod");
+      b.add("box", "#667480", 0, -0.35, 0.42, 0.32, 0.045, 0.05);
+      b.add("cone", "#9aa8b4", -0.18, -0.35, 0.4, 0.045, 0.12, 0.045, 0, 0, PI / 2);
+      b.add("cone", "#9aa8b4", 0.18, -0.35, 0.4, 0.045, 0.12, 0.045, 0, 0, -PI / 2);
+    } else if (s === 1 && !h.carrying && h.act === "Building") {
+      // Builder carpenter mallet/hammer
+      b.line(timberMid, 0, -0.31, 0, 0, -0.34, 0.32, 0.02, "rod");
+      b.add("box", "#8c969f", 0, -0.34, 0.32, 0.055, 0.1, 0.085);
+    } else if (s === 1 && !h.carrying && h.act === "Tending") {
+      // Farmer garden hoe
+      b.line("#6e533c", 0, -0.3, 0, 0, -0.36, 0.4, 0.017, "rod");
+      b.add("box", "#8d98a1", 0, -0.4, 0.38, 0.14, 0.06, 0.025, 0.45);
     }
   }
 
@@ -219,14 +235,21 @@ function drawConstructionSite(
     }
   }
 
-  // Stage 4 (72%+): roof ridge beams & partial thatching taking shape
+  // Stage 3b (55%+): roof rafters framing across top ridge
+  if (pct >= 0.55) {
+    const beamH = bld.kind === "watchtower" ? 3.05 : bld.kind === "granary" ? 2.4 : 1.95;
+    b.line(timberMid, -wHalf * 0.9, beamH, 0, wHalf * 0.9, beamH, 0, 0.06, "rod");
+    b.line(timberMid, 0, beamH, -zHalf * 0.85, 0, beamH, zHalf * 0.85, 0.06, "rod");
+  }
+
+  // Stage 4 (70%+): visible roof ridge & partial thatching taking shape
   if (pct >= 0.7) {
-    const roofFrac = Math.min(1, (pct - 0.68) / 0.32);
+    const roofFrac = Math.max(0.45, Math.min(1, (pct - 0.6) / 0.4));
     if (bld.kind === "well") {
-      b.add("cone", thatchDark, 0, 2.0 + 0.25 * roofFrac, 0, 1.35 * roofFrac, 0.7 * roofFrac, 1.35 * roofFrac, 0, PI / 4);
+      b.add("cone", thatchDark, 0, 2.18, 0, 1.38 * roofFrac, 0.78 * roofFrac, 1.38 * roofFrac, 0, PI / 4);
     } else {
-      const rY = bld.kind === "watchtower" ? 3.2 : bld.kind === "granary" ? 2.55 : 2.15;
-      b.add("cone", thatchDark, 0, rY, 0, wHalf * 1.65 * (0.65 + 0.35 * roofFrac), 1.35 * roofFrac, zHalf * 1.75 * (0.65 + 0.35 * roofFrac), 0, PI / 4);
+      const rY = bld.kind === "watchtower" ? 3.55 : bld.kind === "granary" ? 2.75 : 2.32;
+      b.add("cone", thatchDark, 0, rY, 0, wHalf * 1.68 * (0.72 + 0.28 * roofFrac), 1.4 * roofFrac, zHalf * 1.78 * (0.72 + 0.28 * roofFrac), 0, PI / 4);
     }
   }
   // Subtle work gleam on unfinished active plot
@@ -292,9 +315,12 @@ export function drawVillage(
         b.add("stem", timberDark, bx * 0.95, 0.14, bz * 0.95, 0.1, 0.28, 0.1);
       }
 
-      // Notice post
-      b.add("stem", timberDark, 2.8, 0.9, -1.6, 0.1, 1.8, 0.1);
-      b.add("box", thatchLight, 2.8, 1.5, -1.6, 0.72, 0.46, 0.08, 0, -0.35);
+      // Carved village notice post (planks + painted direction arrows + roof cap)
+      b.add("stem", timberDark, 2.8, 0.92, -1.6, 0.1, 1.85, 0.1);
+      b.add("box", timberMid, 2.8, 1.54, -1.6, 0.84, 0.56, 0.08, 0, -0.35);
+      b.add("box", "#6a8f49", 2.82, 1.62, -1.56, 0.66, 0.12, 0.03, 0, -0.35);
+      b.add("box", "#d9b05b", 2.82, 1.43, -1.56, 0.62, 0.12, 0.03, 0, -0.35);
+      b.add("box", thatchDark, 2.8, 1.88, -1.6, 0.94, 0.1, 0.24, 0, -0.35);
 
       // Animated fire & rising smoke puffs
       b.parent = transform(bld.at.x, y, bld.at.z, 0, 0, 0, 1);
@@ -522,26 +548,41 @@ export function drawVillage(
     }
   }
 
-  // Future Town frontier survey clearing (Coming Soon) east of Timberedge
-  const ty = ground(townCenter.x, townCenter.z);
-  b.parent = transform(townCenter.x, ty, townCenter.z, 0, 0, 0, 1);
-  b.add("stem", stoneDark, 0, 0.22, 0, 0.85, 0.44, 0.85);
-  b.add("cone", stoneColor, 0, 0.72, 0, 0.55, 0.65, 0.55);
-  b.add("stem", timberDark, 2.2, 0.85, -1.6, 0.09, 1.7, 0.09);
-  b.add("box", thatchLight, 2.2, 1.45, -1.6, 0.9, 0.5, 0.09, 0, -0.35);
-  const corners: [number, number][] = [
-    [-7.5, -5.5],
-    [7.5, -5.5],
-    [7.5, 5.5],
-    [-7.5, 5.5],
-  ];
-  for (let i = 0; i < corners.length; i++) {
-    const [cx, cz] = corners[i];
-    const [nx, nz] = corners[(i + 1) % corners.length];
-    b.add("stem", timberMid, cx, 0.45, cz, 0.08, 0.9, 0.08);
-    b.add("box", "#e8c468", cx, 0.86, cz, 0.22, 0.14, 0.06);
-    b.line("#b79b68", cx, 0.68, cz, nx, 0.68, nz, 0.025, "rod");
+  // Always-visible Open Supply Yard beside Timber Yard (log stacks + cut stone pile grow as stock rises!)
+  const tyx = villagePlaces.carpentry.at.x + 2.55,
+    tyz = villagePlaces.carpentry.at.z + 0.25;
+  const tyy = ground(tyx, tyz);
+  b.parent = transform(tyx, tyy, tyz, 0, -0.25, 0, 1);
+  b.add("box", "#6a5238", 0, 0.04, 0, 2.25, 0.08, 1.65); // timber pallet runners
+  const woodStock = village.stock?.wood ?? 0;
+  const visibleLogs = Math.min(18, woodStock > 0 ? Math.max(1, Math.ceil(woodStock / 3)) : 0);
+  for (let i = 0; i < visibleLogs; i++) {
+    const tier = i < 6 ? 0 : i < 11 ? 1 : i < 15 ? 2 : 3;
+    const baseIdx = tier === 0 ? i : tier === 1 ? i - 6 : tier === 2 ? i - 11 : i - 15;
+    const rowWidth = 6 - tier;
+    const ox = (baseIdx - (rowWidth - 1) * 0.5) * 0.24;
+    b.add("rod", i % 2 ? timberMid : timberDark, ox, 0.18 + tier * 0.2, -0.15, 0.115, 1.45, 0.115, 0, 0, PI / 2);
   }
-  const glow = 0.09 + 0.03 * Math.sin(t * 2.5);
-  fx.add("ball", "#ffdf88", 0, 1.28, 0, glow, glow, glow);
+  const stoneStock = village.stock?.stone ?? 0;
+  const visibleStones = Math.min(9, stoneStock > 0 ? Math.max(1, Math.ceil(stoneStock / 3)) : 0);
+  for (let i = 0; i < visibleStones; i++) {
+    const col = i % 3;
+    const row = Math.floor(i / 3);
+    b.add("box", i % 2 ? stoneColor : stoneDark, -0.48 + col * 0.44, 0.2 + row * 0.28, 0.58, 0.36, 0.28, 0.34);
+  }
+
+  // Always-visible Food & Herb Store Pallet outside Village Granary (even before roof finishes)
+  const grx = villagePlaces.granary.at.x + 2.35,
+    grz = villagePlaces.granary.at.z + 0.35;
+  const gry = ground(grx, grz);
+  b.parent = transform(grx, gry, grz, 0, 0.2, 0, 1);
+  b.add("box", timberMid, 0, 0.05, 0, 1.4, 0.1, 1.1);
+  const foodStock = village.stock?.food ?? 0;
+  const visibleCrates = Math.min(6, foodStock > 0 ? Math.max(1, Math.ceil(foodStock / 12)) : 0);
+  for (let i = 0; i < visibleCrates; i++) {
+    b.add("round", i % 2 ? "#b87948" : "#a9603a", -0.38 + (i % 3) * 0.38, 0.24 + Math.floor(i / 3) * 0.26, -0.18 + Math.floor(i / 3) * 0.24, 0.22, 0.28, 0.22);
+  }
+  if ((village.stock?.herbs ?? 0) > 1) {
+    b.add("ball", "#5c9443", 0.35, 0.2, 0.32, 0.22, 0.16, 0.22);
+  }
 }

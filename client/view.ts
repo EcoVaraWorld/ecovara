@@ -3,7 +3,7 @@ import { Batch, PI } from "./art";
 import { altitude, drawAnimal, drawCarcass } from "./animals";
 import { drawHuman, drawVillage } from "./villageView";
 import { forest, water } from "./forest";
-import { clamp, ground, hash, p, shore, dist, townCenter, villageCenter, type Point } from "../world/land";
+import { clamp, ground, hash, p, shore, dist, villageCenter, type Point } from "../world/land";
 import { day, kinds, year } from "../world/species";
 import { places, type PlaceId } from "../world/places";
 import type { Snapshot, Visible, VisibleHuman } from "../world/sim";
@@ -281,7 +281,7 @@ void main(){
   const look = new T.Vector3(),
     center = new T.Vector3(),
     desired = new T.Vector3(),
-    overviewAnchor = new T.Vector3(64, ground(64, 28) + 2, 28);
+    overviewAnchor = new T.Vector3(44, ground(44, 22) + 2, 22);
   let lastOverviewEmit = 0,
     wasOverview = false;
   const current = new Map<number, Visible>(),
@@ -1120,7 +1120,6 @@ void main(){
             villageCenter.x,
             villageCenter.z,
           ],
-          ["town", "Town", "Coming soon", townCenter.x, townCenter.z],
         ];
         onOverview(
           regionPts.map(([id, label, sub, rx, rz]) => {
@@ -1238,7 +1237,7 @@ void main(){
     aerial() {
       follow = false;
       center.copy(overviewAnchor);
-      targetZoom = 158;
+      targetZoom = 116;
       pitch = 0.62;
       yaw = 0.08;
     },

@@ -83,6 +83,7 @@ export type HumanPlan = {
   resource?: ResourceKind;
   target?: number;
   until: number;
+  progressed?: number;
   text?: string;
 };
 
@@ -298,6 +299,21 @@ function hearthBenchSpot(h: Human) {
   const sq = villagePlaces.square.at;
   const ang = ((h.id % 4) * Math.PI) / 2 + 0.45;
   return p(sq.x + Math.cos(ang) * 2.55, sq.z + Math.sin(ang) * 2.55);
+}
+
+function workStandSpot(center: Point, radius: number, h: Human) {
+  for (let i = 0; i < 6; i++) {
+    const ang = (((h.id + i) % 6) * Math.PI) / 3 + 0.35;
+    const pt = p(center.x + Math.cos(ang) * radius, center.z + Math.sin(ang) * radius);
+    if (allowed(pt, "land")) return pt;
+  }
+  return center;
+}
+
+function facePoint(h: Human, target: Point) {
+  const dx = target.x - h.x,
+    dz = target.z - h.z;
+  if (Math.hypot(dx, dz) > 0.05) h.angle = Math.atan2(dx, dz);
 }
 
 function placeLabelForHuman(w: World, h: Human) {
@@ -632,16 +648,15 @@ export function applyHumanAction(
             : req.kind === "crops"
               ? "Tending Edge Gardens"
               : "Gathering herbs";
-      const standAt =
-        req.kind === "wood" && allowed(p(node.at.x + 1.0, node.at.z + 0.35), "land")
-          ? p(node.at.x + 1.0, node.at.z + 0.35)
-          : node.at;
-      if (dist(h, node.at) > 2.5 || dist(h, node.at) < 0.85) {
+      const standRadius =
+        req.kind === "stone" ? 1.28 : req.kind === "wood" ? 1.15 : 0.95;
+      const standAt = workStandSpot(node.at, standRadius, h);
+      if (dist(h, node.at) > 2.6 || dist(h, node.at) < standRadius - 0.2) {
         if (!startHumanWalk(w, h, "gather", standAt, act, `Walking out for ${req.kind}`, { nodeId: node.id, resource: req.kind }))
           return refuseHuman(w, h, `Cannot reach that ${req.kind} spot.`, `${h.name} could not reach ${req.kind}.`);
       } else {
-        if (req.kind === "wood") h.angle = Math.atan2(node.at.x - h.x, node.at.z - h.z);
-        startHumanDo(w, h, "gather", 120, act, label, { nodeId: node.id, resource: req.kind });
+        facePoint(h, node.at);
+        startHumanDo(w, h, "gather", 45, act, label, { nodeId: node.id, resource: req.kind });
       }
       remember(h, "gather:" + req.kind);
       h.lastResult = "gathering";
@@ -658,11 +673,13 @@ export function applyHumanAction(
       const destId: VillagePlaceId =
         h.carrying.kind === "wood" || h.carrying.kind === "stone" ? "carpentry" : "granary";
       const dest = villagePlaces[destId];
-      if (dist(h, dest.at) > 3) {
-        if (!startHumanWalk(w, h, "store", dest.at, "Carrying", `Carrying ${h.carrying.kind} to ${dest.name}`, { place: destId }))
+      const storeSpot = workStandSpot(dest.at, 2.25, h);
+      if (dist(h, dest.at) > 3.1) {
+        if (!startHumanWalk(w, h, "store", storeSpot, "Carrying", `Carrying ${h.carrying.kind} to ${dest.name}`, { place: destId }))
           return refuseHuman(w, h, `Cannot reach ${dest.name}.`, `${h.name} could not reach ${dest.name}.`);
       } else {
-        startHumanDo(w, h, "store", 25, "Carrying", `Storing ${h.carrying.kind} at ${dest.name}`, { place: destId });
+        facePoint(h, dest.at);
+        startHumanDo(w, h, "store", 12, "Carrying", `Storing ${h.carrying.kind} at ${dest.name}`, { place: destId });
       }
       h.lastResult = "storing";
       return { ok: true };
@@ -686,18 +703,20 @@ export function applyHumanAction(
           "Need at least 2 wood and 1 stone to build or repair.",
           `${h.name} checked Timber Yard and found too little timber and stone.`,
         );
-      if (dist(h, target.at) > 3) {
-        if (!startHumanWalk(w, h, "build", target.at, "Building", `Walking to work on ${target.name}`, { buildingId: target.id }))
+      const standAt = workStandSpot(target.at, 2.35, h);
+      if (dist(h, target.at) > 3.2 || dist(h, target.at) < 1.6) {
+        if (!startHumanWalk(w, h, "build", standAt, "Building", `Walking to work on ${target.name}`, { buildingId: target.id }))
           return refuseHuman(w, h, `Cannot reach ${target.name}.`, `${h.name} could not reach ${target.name}.`);
       } else {
+        facePoint(h, target.at);
         startHumanDo(
           w,
           h,
           "build",
-          180,
+          40,
           "Building",
           (target.built ? "Repairing " : "Building ") + target.name,
-          { buildingId: target.id },
+          { buildingId: target.id, progressed: 0 },
         );
       }
       remember(h, "build");
@@ -870,9 +889,11 @@ function completeHumanPlan(
         v.stock.wood -= 2;
         v.stock.stone -= 1;
         if (!b.built) {
+          const already = plan.progressed ?? 0;
+          const finishStep = Math.max(4, 25 - already);
           b.woodDone = Math.min(b.woodNeed ?? 8, (b.woodDone ?? 0) + 2);
           b.stoneDone = Math.min(b.stoneNeed ?? 4, (b.stoneDone ?? 0) + 1);
-          b.progress = Math.min(100, b.progress + 25);
+          b.progress = Math.min(100, b.progress + finishStep);
           b.hp = b.progress;
           if (b.progress >= 100) {
             b.built = true;
@@ -1108,16 +1129,16 @@ export function humanDecide(
               : plan.resource === "crops"
                 ? "Tending Edge Gardens"
                 : "Gathering herbs",
-          120,
+          45,
         ],
-        store: ["Carrying", `Storing ${h.carrying?.kind ?? "goods"}`, 25],
+        store: ["Carrying", `Storing ${h.carrying?.kind ?? "goods"}`, 12],
         build: [
           "Building",
           "Working on " + (buildingById(w.village, plan.buildingId ?? "")?.name ?? "village"),
-          180,
+          40,
         ],
-        guard: ["Guarding", "Keeping watch at Forest Gate", 240],
-        socialize: ["Socializing", "Talking at Hearth Square", 180],
+        guard: ["Guarding", "Keeping watch at Forest Gate", 180],
+        socialize: ["Socializing", "Talking at Hearth Square", 150],
         sleep: [
           "Sleeping",
           "Sleeping at " +
@@ -1130,11 +1151,34 @@ export function humanDecide(
       };
       const entry = durations[plan.action];
       if (entry) {
-        startHumanDo(w, h, plan.action, entry[2], entry[0], entry[1], plan);
+        if (plan.action === "gather" && plan.nodeId) {
+          const n = w.village.nodes.find((x) => x.id === plan.nodeId);
+          if (n) facePoint(h, n.at);
+        } else if (plan.action === "build" && plan.buildingId) {
+          const b = buildingById(w.village, plan.buildingId);
+          if (b) facePoint(h, b.at);
+        } else if (plan.action === "store" && plan.place) {
+          facePoint(h, villagePlaces[plan.place as VillagePlaceId].at);
+        }
+        startHumanDo(w, h, plan.action, entry[2], entry[0], entry[1], {
+          ...plan,
+          ...(plan.action === "build" ? { progressed: 0 } : {}),
+        });
         return;
       }
     } else {
       if (w.time < plan.until) {
+        if (plan.action === "build" && plan.buildingId) {
+          const b = buildingById(w.village, plan.buildingId);
+          const doneSoFar = plan.progressed ?? 0;
+          if (b && !b.built && doneSoFar < 18) {
+            const tickStep = Math.min(6, 18 - doneSoFar);
+            b.progress = Math.min(98, Math.round(b.progress + tickStep));
+            b.hp = b.progress;
+            plan.progressed = doneSoFar + tickStep;
+          }
+          if (b) facePoint(h, b.at);
+        }
         h.next = Math.max(w.time + 1, Math.min(plan.until, w.time + 10));
         return;
       }
@@ -1203,7 +1247,11 @@ export function humanDecide(
 
   // 6. Build planned structures sequentially (only repair built structures if storm-damaged below 55%)
   const caps = villageStockCaps(v);
-  const livingHumansCount = w.humans.filter(liveHuman).length;
+  const livingHumans = w.humans.filter(liveHuman);
+  const livingHumansCount = livingHumans.length;
+  const activeBuilders = livingHumans.filter((o) => o.id !== h.id && o.act === "Building").length;
+  const activeChoppers = livingHumans.filter((o) => o.id !== h.id && o.act === "Chopping").length;
+  const activeQuarriers = livingHumans.filter((o) => o.id !== h.id && o.act === "Quarrying").length;
   const needsBuild =
     v.buildings.find((b) => !b.built) ??
     maybeSurveyNextBuilding(v, livingHumansCount) ??
@@ -1213,18 +1261,18 @@ export function humanDecide(
     v.stock.wood >= 2 &&
     v.stock.stone >= 1 &&
     (h.role === "builder" ||
-      (!needsBuild.built && h.role !== "hunter" && h.role !== "watcher" && u(1) < 0.36)) &&
+      (!needsBuild.built && activeBuilders < 2 && h.role !== "hunter" && h.role !== "watcher" && u(1) < 0.42)) &&
     !humanYoung(h, w.time)
   ) {
     if (applyHumanAction(w, h, { action: "build", buildingId: needsBuild.id }).ok) return;
   }
 
-  // 7. Role & village-stock priorities
+  // 7. Role & village-stock priorities (bounded to stop all-village stampedes)
   if (!humanYoung(h, w.time)) {
     if (
-      (h.role === "hunter" || v.stock.food < 24) &&
+      (h.role === "hunter" || v.stock.food < 20) &&
       v.stock.food < caps.food * 0.75 &&
-      (v.stock.food < 36 || u(2) < 0.35)
+      (v.stock.food < 36 || u(2) < 0.38)
     ) {
       const prey = nearest(
         h,
@@ -1248,14 +1296,14 @@ export function humanDecide(
     }
 
     if (
-      (h.role === "woodcutter" || v.stock.wood < 22) &&
+      (h.role === "woodcutter" || (v.stock.wood < 10 && activeChoppers < 2)) &&
       v.stock.wood < caps.wood - 4 &&
       applyHumanAction(w, h, { action: "gather", kind: "wood" }).ok
     )
       return;
 
     if (
-      (h.role === "builder" || v.stock.stone < 14) &&
+      ((h.role === "builder" && v.stock.stone < 12) || (v.stock.stone < 8 && activeQuarriers < 2)) &&
       v.stock.stone < caps.stone - 4 &&
       applyHumanAction(w, h, { action: "gather", kind: "stone" }).ok
     )
@@ -1326,18 +1374,46 @@ export function humanSettle(w: World) {
       }
     }
     for (const n of w.village.nodes) {
-      if (n.kind !== "wood" || n.amount < 4) continue;
-      const td = dist(h, n.at);
-      if (td < 0.88) {
-        const ang = td < 1e-4 ? (h.id % 6) + 0.5 : Math.atan2(h.z - n.at.z, h.x - n.at.x);
-        const nx = n.at.x + Math.cos(ang) * 0.98,
-          nz = n.at.z + Math.sin(ang) * 0.98;
+      if (n.kind === "wood" && n.amount > 0) {
+        const minD = n.amount >= 4 ? 0.95 : 0.72;
+        const td = dist(h, n.at);
+        if (td < minD) {
+          const ang = td < 1e-4 ? (h.id % 6) + 0.5 : Math.atan2(h.z - n.at.z, h.x - n.at.x);
+          const nx = n.at.x + Math.cos(ang) * (minD + 0.12),
+            nz = n.at.z + Math.sin(ang) * (minD + 0.12);
+          if (allowed(p(nx, nz), "land")) {
+            h.x = nx;
+            h.z = nz;
+          }
+        }
+        if (h.act === "Chopping" && dist(h, n.at) < 2.2) facePoint(h, n.at);
+      } else if (n.kind === "stone" && n.amount > 0) {
+        const td = dist(h, n.at);
+        if (td < 1.1) {
+          const ang = td < 1e-4 ? (h.id % 6) + 0.5 : Math.atan2(h.z - n.at.z, h.x - n.at.x);
+          const nx = n.at.x + Math.cos(ang) * 1.24,
+            nz = n.at.z + Math.sin(ang) * 1.24;
+          if (allowed(p(nx, nz), "land")) {
+            h.x = nx;
+            h.z = nz;
+          }
+        }
+        if (h.act === "Quarrying" && dist(h, n.at) < 2.4) facePoint(h, n.at);
+      }
+    }
+    for (const b of w.village.buildings) {
+      if (b.kind === "hearth") continue;
+      const bd = dist(h, b.at);
+      if (bd < 1.75 && !h.path.length) {
+        const ang = bd < 1e-4 ? ((h.id % 6) * Math.PI) / 3 : Math.atan2(h.z - b.at.z, h.x - b.at.x);
+        const nx = b.at.x + Math.cos(ang) * 2.15,
+          nz = b.at.z + Math.sin(ang) * 2.15;
         if (allowed(p(nx, nz), "land")) {
           h.x = nx;
           h.z = nz;
-          if (h.act === "Chopping") h.angle = Math.atan2(n.at.x - h.x, n.at.z - h.z);
         }
       }
+      if (h.act === "Building" && dist(h, b.at) < 3.4) facePoint(h, b.at);
     }
   }
   for (let i = 0; i < bodies.length; i++) {

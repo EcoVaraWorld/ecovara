@@ -78,10 +78,7 @@ try {
   await page.locator(".caption").filter({ hasText: "Villager" }).waitFor();
   await page.waitForTimeout(1500);
   await page.screenshot({ path: "data/village.jpg", quality: 92 });
-  await button("Town").click();
-  await page.getByText("Town · Coming Soon").waitFor();
-  await page.waitForTimeout(1500);
-  await page.screenshot({ path: "data/town.jpg", quality: 92 });
+  assert.equal(await page.getByRole("button", { name: "Town", exact: true }).count(), 0);
   await button("Jungle").click();
   await page.locator(".caption").filter({ hasText: "Fox" }).waitFor();
 
@@ -108,7 +105,7 @@ try {
   await button("Aerial view").click();
   await page.locator(".overview-tag.jungle").waitFor();
   await page.locator(".overview-tag.village").waitFor();
-  await page.locator(".overview-tag.town").waitFor();
+  assert.equal(await page.locator(".overview-tag.town").count(), 0);
   await page.waitForTimeout(2200);
   await page.screenshot({ path: "data/aerial.jpg", quality: 90 });
   await button("Jungle").click();

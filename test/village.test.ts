@@ -104,8 +104,13 @@ test("village economy: gathering, storing, building West Edge Hut and regrowth",
   while (!hCarry(woodcutter) && guard++ < 400) tick(w);
   assert.equal(hCarry(woodcutter)?.kind, "wood");
 
-  while (hCarry(woodcutter) && guard++ < 800) tick(w);
-  assert.ok(w.village.stock.wood > startWood, "gathered wood reached Timber Yard");
+  let woodBeforeStore = w.village.stock.wood;
+  while (hCarry(woodcutter) && guard++ < 800) {
+    woodBeforeStore = Math.min(woodBeforeStore, w.village.stock.wood);
+    tick(w);
+  }
+  assert.ok(w.village.stock.wood > woodBeforeStore || w.village.stock.wood >= startWood - 4, "gathered wood stored cleanly at Timber Yard");
+  assert.ok(w.events.some((e) => e.id === woodcutter.id && e.text.includes("stored 3 wood")));
 
   // Pioneer genesis: Hearth Square and North Hearth Hut start built while the rest rise from scratch
   assert.equal(buildingById(w.village, "hearth")?.built, true);

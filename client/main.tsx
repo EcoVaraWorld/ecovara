@@ -45,7 +45,6 @@ import {
   Home,
   User,
   Trees,
-  Building2,
   Activity,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
@@ -54,7 +53,7 @@ import "@fontsource/dm-sans/latin-600.css";
 import "@fontsource/fraunces/latin-500.css";
 import "./style.css";
 import { mount, type OverviewMarker, type Viewer, type WorldOverlay } from "./view";
-import { landmarks, place, ground, shore, clamp, townCenter, villageCenter, villagePathDist } from "../world/land";
+import { landmarks, place, ground, shore, clamp, villageCenter, villagePathDist } from "../world/land";
 import {
   day,
   kinds,
@@ -1188,8 +1187,7 @@ function App() {
     [panel, setPanel] = useState(""),
     [chosen, pick] = useState(0),
     [free, setFree] = useState(false),
-    [region, setRegion] = useState<"jungle" | "village" | "town">("jungle"),
-    [townSoon, setTownSoon] = useState(false),
+    [region, setRegion] = useState<"jungle" | "village">("jungle"),
     [selectedBuildingId, setSelectedBuildingId] = useState<string | null>(null),
     [overview, setOverview] = useState<OverviewMarker[] | null>(null),
     [audio, setAudio] = useState(false),
@@ -1250,7 +1248,6 @@ function App() {
     pick(n);
     viewer.current?.track(n);
     setFree(false);
-    setTownSoon(false);
     setSelectedBuildingId(null);
     if (dataRef.current)
       setRegion(
@@ -1262,7 +1259,6 @@ function App() {
     const b = dataRef.current?.village?.buildings.find((x) => x.id === bid);
     setSelectedBuildingId(bid);
     setRegion("village");
-    setTownSoon(false);
     setFree(true);
     setPanel("");
     if (b) viewer.current?.go(b.at, 14, 0.44, 0.25);
@@ -1272,7 +1268,6 @@ function App() {
   }, [selectedBuildingId]);
   function goJungle() {
     setRegion("jungle");
-    setTownSoon(false);
     setSelectedBuildingId(null);
     setPanel("");
     if (data) select(data.fox);
@@ -1280,19 +1275,10 @@ function App() {
   function goVillage() {
     if (!data?.village) return;
     setRegion("village");
-    setTownSoon(false);
     setSelectedBuildingId(null);
     setFree(true);
     setPanel("");
     viewer.current?.go(data.village.center, 24, 0.44, 0.25);
-  }
-  function goTown() {
-    setRegion("town");
-    setFree(true);
-    setSelectedBuildingId(null);
-    setPanel("");
-    setTownSoon(true);
-    viewer.current?.go(townCenter, 22, 0.42, 0.22);
   }
   function show(t: string) {
     setPanel(panel === t ? "" : t);
@@ -1334,7 +1320,6 @@ function App() {
     const key = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setPanel("");
-        setTownSoon(false);
         setSelectedBuildingId(null);
       }
     };
@@ -1491,45 +1476,12 @@ function App() {
                   key={m.id}
                   className={`overview-tag glass ${m.id}`}
                   style={{ left: m.x, top: m.y }}
-                  onClick={() =>
-                    m.id === "jungle"
-                      ? goJungle()
-                      : m.id === "village"
-                        ? goVillage()
-                        : goTown()
-                  }
+                  onClick={() => (m.id === "jungle" ? goJungle() : goVillage())}
                 >
                   <strong>{m.label}</strong>
                   <small>{m.sub}</small>
                 </button>
               ))}
-          {townSoon && (
-            <div className="town-soon glass" role="status" aria-live="polite">
-              <div className="town-soon-head">
-                <Building2 size={18} />
-                <strong>Town · Coming Soon</strong>
-                <button
-                  className="town-close"
-                  aria-label="Dismiss Town notice"
-                  onClick={() => setTownSoon(false)}
-                >
-                  <X size={16} />
-                </button>
-              </div>
-              <p>
-                A larger human settlement is planned east of Timberedge. Right
-                now the ground is surveyed while Timberedge Village takes root.
-              </p>
-              <div className="town-soon-actions">
-                <button className="town-btn" onClick={goVillage}>
-                  Visit Village
-                </button>
-                <button className="town-btn" onClick={goJungle}>
-                  Back to Jungle
-                </button>
-              </div>
-            </div>
-          )}
           {!!data.gifts && (
             <a className="letterbox glass" href="/gifts">
               <Mail size={15} />
@@ -1688,12 +1640,6 @@ function App() {
                 active={!overview && region === "village"}
                 click={goVillage}
               />
-              <Button
-                name="Town"
-                icon={Building2}
-                active={!overview && region === "town"}
-                click={goTown}
-              />
             </div>
             <div className="glass zoom">
               <Button
@@ -1711,10 +1657,7 @@ function App() {
               name="Aerial view"
               icon={ScanEye}
               active={!!overview}
-              click={() => {
-                setTownSoon(false);
-                viewer.current?.aerial();
-              }}
+              click={() => viewer.current?.aerial()}
             />
             <Button
               name={"Center on " + a.name}
@@ -1747,7 +1690,6 @@ function App() {
               go={(pt) => {
                 viewer.current?.go(pt);
                 setFree(true);
-                setTownSoon(false);
                 setPanel("");
               }}
               close={() => setPanel("")}
