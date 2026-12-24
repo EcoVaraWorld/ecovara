@@ -248,3 +248,25 @@ test("multi-API cast pool balances OpenCode 1 & 2, Vercel AI Gateway, Inferway, 
   assert.equal(fox.plan, null, "seated Ember stays untouched");
   assert.equal(mind.villageTurns, 1, "WildMind guides unseated Timberedge villagers");
 });
+
+test("HostedMinds succeeds on subsequent turns (lastWall > 0) when fast AI responds immediately", async () => {
+  const w = world();
+  seatCast(w);
+  for (const s of w.seats!) s.nextAt = w.time + 9999;
+  const emberSeat = seat(w, "fox");
+  emberSeat.nextAt = w.time;
+  emberSeat.lastWall = Date.now() - 300_000;
+
+  const hosted = new HostedMinds(
+    { AI_GATEWAY_API_KEY: "gw-test" },
+    async () =>
+      Response.json({
+        choices: [{ message: { content: JSON.stringify({ thought: "Quiet breeze across the meadow.", work: "watch" }) } }],
+      }),
+  );
+
+  const ok = await hosted.pump(w, Date.now());
+  assert.equal(ok, true, "fast response must not trigger self-imposed 'Too soon' cooldown");
+  assert.equal(hosted.failures, 0);
+  assert.equal(hosted.foxTurns, 1);
+});

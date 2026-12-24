@@ -1085,7 +1085,6 @@ export class HostedMinds {
 
     const view = situation(w, seat);
     this.busy = true;
-    seat.nextAt = w.time + 12;
     try {
       for (const spec of candidates) {
         const effort = reasoningEffortFor(spec);
