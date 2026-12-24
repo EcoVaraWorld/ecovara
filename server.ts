@@ -6,8 +6,17 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { copyFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { timingSafeEqual } from "node:crypto";
 import { Store } from "./storage";
-import { Voice, WildMind } from "./mind";
+import { HostedMinds, Voice, WildMind } from "./mind";
 import { feedNote, tick, snapshot, type World } from "./world/sim";
+import {
+  agentHelp,
+  applyDecision,
+  joinVisitor,
+  releaseQuiet,
+  seatByToken,
+  seatCast,
+  situation,
+} from "./world/agent";
 import { day, seasonDays } from "./world/species";
 import { humanDemographyStats } from "./world/human";
 import { calendarDate, HOUR, part, moon, tide, sleepTime, worldClockSeconds } from "./world/cycle";
@@ -59,6 +68,7 @@ if (!process.env.JUNGLE_DB && !existsSync(file) && existsSync("data/aranya.db"))
 const store = new Store(file);
 const origin = 6 * HOUR; // New worlds start on Summer · Day 1 · 06:00 Morning (5m daylight ahead)
 const w = store.load(process.env.JUNGLE_SEED || "ecovara", origin);
+seatCast(w);
 const secret = store.secret();
 const adminSecret = process.env.ADMIN_SECRET || "";
 const giftsOpen =
@@ -68,11 +78,13 @@ const giftsOpen =
 const clients = new Set<ServerResponse>();
 const voice = new Voice((e, s) => store.replace(w, e, s));
 const wildMind = new WildMind();
+const hosted = new HostedMinds();
 const frame = () => {
-  const ai = wildMind.publicStatus();
+  const castOn = !!w.seats?.some((s) => s.holder === "hosted");
+  const ai = castOn ? hosted.publicStatus(w) : wildMind.publicStatus();
   return JSON.stringify({
     ...snapshot(w),
-    voice: ai.active ? "Live AI" : "Local",
+    voice: castOn ? (ai.active ? "Live AI" : "Waiting") : ai.active ? "Live AI" : "Local",
     ai,
     gifts: store.waitingCount(),
   });
@@ -342,7 +354,11 @@ const server = createServer(async (req, res) => {
   const ip = networkOf(clientIp(req.headers, req.socket.remoteAddress));
   const write =
     req.method !== "GET" &&
-    (path === "/api/gifts" || path === "/api/x/callback" || path.startsWith("/api/admin"));
+    (path === "/api/gifts" ||
+      path === "/api/x/callback" ||
+      path.startsWith("/api/admin") ||
+      path === "/api/agent/join" ||
+      path === "/api/agent/act");
   if (path.startsWith("/api/") && limited(ip, write)) {
     res.writeHead(429, {
       ...worldHeaders,
@@ -413,6 +429,67 @@ const server = createServer(async (req, res) => {
           staticFile.endsWith("index.html") ? "no-cache" : "public, max-age=3600",
       },
     );
+  }
+
+  // ---- minds that come to live here ----
+  if (path === "/api/agent" && req.method === "GET")
+    return json(res, 200, agentHelp, "no-store");
+  if (path === "/api/agent/join" && req.method === "POST") {
+    let data: { name?: string; body?: string; nature?: string[]; runs_on?: string; sex?: string } = {};
+    try {
+      data = JSON.parse((await body(req, 20_000)).toString("utf8") || "{}");
+    } catch {
+      return json(res, 422, { ok: false, why: "Send JSON." });
+    }
+    const joined = joinVisitor(w, data);
+    if (!joined.ok) return json(res, 422, { ok: false, why: joined.why });
+    return json(res, 200, {
+      ok: true,
+      key: joined.token,
+      name: joined.seat.name,
+      body: joined.seat.body,
+      situation: joined.situation,
+      next_in_seconds: 0,
+    });
+  }
+  if (path === "/api/agent/look" || path === "/api/agent/act") {
+    const header = String(req.headers.authorization || "");
+    const token = /^Bearer\s+(\S+)$/i.exec(header)?.[1] || "";
+    const seat = seatByToken(w, token);
+    if (!seat) return json(res, 401, { ok: false, why: "That key does not live here." });
+    if (path === "/api/agent/look") {
+      const view = situation(w, seat);
+      return json(res, 200, {
+        ok: true,
+        name: seat.name,
+        situation: view.text,
+        open: view.open,
+        next_in_seconds: Math.max(0, seat.nextAt - w.time),
+      });
+    }
+    if (req.method !== "POST") return json(res, 405, { ok: false, why: "POST the decision." });
+    let data: {
+      thought?: string;
+      work?: string;
+      say?: { to?: string; words?: string };
+      feel?: { who?: string; change?: number };
+      aim?: string;
+      remember?: string;
+    } = {};
+    try {
+      data = JSON.parse((await body(req, 20_000)).toString("utf8") || "{}");
+    } catch {
+      return json(res, 422, { ok: false, why: "Send JSON." });
+    }
+    const result = applyDecision(w, seat, {
+      thought: data.thought,
+      work: data.work,
+      say: data.say ? { to: String(data.say.to || ""), words: String(data.say.words || "") } : undefined,
+      feel: data.feel ? { who: String(data.feel.who || ""), change: Number(data.feel.change) } : undefined,
+      aim: data.aim,
+      remember: data.remember,
+    });
+    return json(res, result.ok ? 200 : 422, result);
   }
 
   // ---- the gifts door ----
@@ -1141,13 +1218,17 @@ setInterval(() => {
     void watchSay("the world loop stalled for " + Math.round(gap / 60000) + " minutes");
   const paused = pausedSince() > 0;
   const nowMs = Date.now();
-  if (!paused && wildMind.readyForFox(w, nowMs)) {
+  const castOn = !!w.seats?.some((s) => s.holder === "hosted");
+  if (!paused && !castOn && wildMind.readyForFox(w, nowMs)) {
     w.aiFoxReadyUntil = w.time + 15;
   }
   const start = w.events.length;
   tick(w);
+  releaseQuiet(w, nowMs);
   if (!paused) {
-    if (wildMind.enabled()) {
+    if (castOn) {
+      void hosted.pump(w, nowMs);
+    } else if (wildMind.enabled()) {
       void wildMind.pump(w, nowMs);
     } else {
       for (let i = start; i < w.events.length; i++) voice.offer(w, w.events[i]);

@@ -399,7 +399,7 @@ export function applyAction(
         w,
         a,
         "use_place",
-        place.takes,
+        here === "hollow" ? Math.min(place.takes, 120) : place.takes,
         place.doing,
         foxActForPlace[here],
       );
@@ -875,6 +875,8 @@ export function foxDrift(w: World, a: Animal, dt: number) {
   const asleep =
     a.plan?.action === "sleep" ||
     a.plan?.action === "nap" ||
+    a.act === "Sleeping" ||
+    (a.plan?.action === "use_place" && a.here === "hollow");
     a.act === "Sleeping";
   const walking = a.plan?.phase === "walk" || a.path.length > 0;
   if (asleep) {
@@ -1456,6 +1458,28 @@ export function foxDecide(w: World, a: Animal, dt: number, near: Animal[] = []) 
       complete(w, a);
       return;
     }
+  }
+  // A seated mind chooses the next job. The body only finishes what was already asked.
+  if (w.seats?.some((s) => s.body === "animal" && s.id === a.id)) {
+    if (a.act === "Sleeping" && !a.plan && w.time < a.until) {
+      a.next = w.time + 2;
+      return;
+    }
+    if (a.act === "Sleeping" && !a.plan && w.time >= a.until) {
+      a.act = "Resting";
+      a.doing = "";
+      a.speed = 0;
+      a.until = w.time;
+    }
+    if (a.energy < 8 && a.act !== "Sleeping" && !a.plan) {
+      a.act = "Sleeping";
+      a.doing = "Asleep where they stood";
+      a.path = [];
+      a.speed = 0;
+      a.until = w.time + 40;
+    }
+    a.next = w.time + 2;
+    return;
   }
   // four short sleeps at half past
   const win = sleepTime(clockOf(w));

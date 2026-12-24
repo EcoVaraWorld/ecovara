@@ -161,6 +161,30 @@ export type HistoryPoint = {
   foragePct: number;
   note?: string;
 };
+/** A mind seated in one body. The body is preset. The life is not. */
+export type Seat = {
+  id: number;
+  body: "animal" | "human";
+  holder: "hosted" | "visitor" | "away";
+  /** Hosted cast key, so a death can move the mind into the next body of that kind. */
+  cast?: string;
+  name: string;
+  nature: string[];
+  /** What the sitter says they run on. Never an API key. */
+  runsOn: string;
+  aim: string;
+  remembered: string[];
+  /** Feeling toward another body id, from -100 to 100. Set only when the mind says so. */
+  bonds: Record<string, number>;
+  /** World time before this mind may decide again. */
+  nextAt: number;
+  /** Wall-clock ms of the last decision. 0 if they have not decided yet. */
+  lastWall: number;
+  /** Wall-clock ms when a visitor sat down. */
+  since: number;
+  /** SHA-256 of the visitor key. Never sent to browsers. */
+  token?: string;
+};
 export type World = {
   version: 1 | 2 | 3 | 4 | 5;
   seed: string;
@@ -182,6 +206,7 @@ export type World = {
   stats: { births: number; deaths: number; hunted: number };
   serial: number;
   aiFoxReadyUntil?: number;
+  seats?: Seat[];
 };
 export const hour = (w: World) => worldHour(w.origin + w.time);
 const pick = <T>(list: T[], v: number) => list[Math.floor(list.length * v)];
@@ -299,6 +324,11 @@ function spawn(
     founder ? "Settled near " + place(a) + "." : "Born near " + place(a) + ".",
   );
   return a;
+}
+
+/** A new animal body for a mind that just arrived. The mind chooses what it does. */
+export function admitAnimal(w: World, kind: Kind) {
+  return spawn(w, kind, homeFor(kind, w.nextId, w), [], false);
 }
 const HOLLOW_AT = places.hollow.at;
 const HOLLOW_SANCTUARY = 7.5;
@@ -1156,6 +1186,12 @@ function decide(
       return;
     }
   }
+  if (w.seats?.some((s) => s.body === "animal" && s.id === a.id)) {
+    // A seated mind already chose. Carry that out. Do not pick a new job.
+    if (foxMind) foxDecide(w, a, dt, near);
+    else carrySeated(w, a, dt, near);
+    return;
+  }
   if (
     (a.kind === "Boar" || a.kind === "Macaque") &&
     a.food < 46 &&
@@ -1590,6 +1626,217 @@ function decide(
   }
   act(w, a, "Resting", 60);
 }
+
+/** Keep doing the work a mind already chose. When it finishes, wait. */
+function carrySeated(w: World, a: Animal, dt: number, near: Animal[]) {
+  const s = kinds[a.kind];
+  if (a.act === "Hunting" || a.act === "Fishing") {
+    const prey =
+      near.find((b) => b.id === a.target && live(b)) ??
+      w.animals.find((b) => b.id === a.target && live(b));
+    if (prey && dist(a, prey) < 1.8) {
+      if (hash(w.seed, a.id, a.turn, prey.id) < 0.42 + a.bold * 0.23) {
+        claimKill(w, a, prey);
+        return;
+      }
+      prey.health = Math.max(1, prey.health - 12);
+      note(w, a, "The prey escaped.");
+      a.act = "Resting";
+      a.doing = "";
+      delete a.target;
+      a.path = [];
+      a.speed = 0;
+      a.until = w.time;
+      a.next = w.time + 2;
+      return;
+    }
+    if (
+      prey &&
+      (!a.path.length ||
+        (w.time % 3 === 0 && dist(a.path[a.path.length - 1], prey) > 2.2))
+    ) {
+      const chase = route(a, spot(prey), s.mode);
+      if (chase.length) a.path = chase;
+    }
+    if (!prey) {
+      a.path = [];
+      a.act = "Resting";
+      a.doing = "";
+      delete a.target;
+      a.until = w.time;
+    }
+  }
+  if (a.path.length) {
+    move(w, a, dt);
+    a.next = w.time + 1;
+    return;
+  }
+  if (w.time < a.until && a.act !== "Resting" && a.act !== "Watching") {
+    a.next = Math.min(w.time + 8, a.until);
+    return;
+  }
+  if (a.act !== "Resting" && a.act !== "Watching" && w.time >= a.until) {
+    finish(w, a);
+    a.act = "Resting";
+    a.doing = "";
+    a.speed = 0;
+    a.until = w.time;
+  }
+  if (a.energy < 8 && a.act !== "Sleeping") {
+    a.act = "Sleeping";
+    a.doing = "Asleep where they stood";
+    a.path = [];
+    a.speed = 0;
+    a.until = w.time + 40;
+    a.next = w.time + 2;
+    return;
+  }
+  a.next = w.time + 2;
+}
+
+const ANIMAL_WORK = new Set([
+  "eat",
+  "drink",
+  "sleep",
+  "roam",
+  "rest",
+  "watch",
+  "shelter",
+  "hunt",
+]);
+
+/** Start one piece of animal work. The mind picked it. This only moves the body. */
+export function beginAnimalWork(
+  w: World,
+  a: Animal,
+  work: string,
+): { ok: true } | { ok: false; reason: string } {
+  if (a.dead !== undefined) return { ok: false, reason: a.name + " is gone." };
+  if (!ANIMAL_WORK.has(work))
+    return { ok: false, reason: "That is not something this body can do." };
+  const busy =
+    a.path.length > 0 ||
+    (a.act !== "Resting" && a.act !== "Watching" && w.time < a.until);
+  if (busy)
+    return {
+      ok: false,
+      reason: "You are in the middle of something. Finish that first.",
+    };
+  const s = kinds[a.kind];
+  const doing: Record<string, string> = {
+    eat: "Feeding",
+    drink: "Drinking",
+    sleep: "Asleep",
+    roam: "Roaming",
+    rest: "Resting",
+    watch: "Watching",
+    shelter: "Sheltering",
+    hunt: s.diet === "fisher" ? "Fishing" : "Hunting",
+  };
+  if (work === "sleep") {
+    a.act = "Sleeping";
+    a.doing = "Asleep";
+    a.path = [];
+    a.speed = 0;
+    a.until = w.time + 70;
+    a.next = w.time + 2;
+    note(w, a, a.name + " lay down to sleep near " + place(a) + ".");
+    return { ok: true };
+  }
+  if (work === "rest" || work === "watch") {
+    const action = work === "watch" ? "Watching" : "Resting";
+    a.act = action;
+    a.doing = doing[work];
+    a.path = [];
+    a.speed = 0;
+    a.until = w.time + (work === "watch" ? 25 : 20);
+    a.next = w.time + 2;
+    return { ok: true };
+  }
+  if (work === "hunt") {
+    let prey: Animal | undefined;
+    let best = 48;
+    for (const b of w.animals) {
+      if (!live(b) || b.id === a.id || !canHunt(a.kind, b.kind)) continue;
+      const d = dist(a, b);
+      if (d < best && route(a, spot(b), s.mode).length) {
+        best = d;
+        prey = b;
+      }
+    }
+    if (!prey)
+      return { ok: false, reason: "Nothing you can catch is close enough." };
+    if (!act(w, a, s.diet === "fisher" ? "Fishing" : "Hunting", 28, prey, prey))
+      return { ok: false, reason: "No way to reach " + prey.name + "." };
+    a.doing = doing.hunt + " " + prey.name;
+    return { ok: true };
+  }
+  if (work === "drink") {
+    const water =
+      s.mode === "both" || s.mode === "water"
+        ? nearest(a, pools)
+        : nearest(
+            a,
+            banks.filter((b) => connected(a, b, s.mode)),
+          );
+    if (!water || !act(w, a, "Drinking", 30, water))
+      return { ok: false, reason: "No water you can reach from here." };
+    a.doing = "Walking to drink";
+    return { ok: true };
+  }
+  if (work === "shelter") {
+    const dest = dist(a, a.home) > 3 ? a.home : undefined;
+    if (!act(w, a, "Sheltering", 90, dest))
+      return { ok: false, reason: "No shelter you can reach from here." };
+    a.doing = dest ? "Heading for shelter" : "Sheltering";
+    return { ok: true };
+  }
+  if (work === "eat") {
+    const food = nearest(
+      a,
+      w.food.filter(
+        (f) =>
+          f.ready <= w.time &&
+          s.eats.includes(f.type) &&
+          connected(a, f, s.mode) &&
+          (s.mode !== "water" || shore(f.x, f.z) < 0) &&
+          (s.mode !== "land" || shore(f.x, f.z) > 0),
+      ),
+    );
+    if (
+      !food ||
+      !act(
+        w,
+        a,
+        food.type === "carrion"
+          ? "Eating"
+          : s.diet === "grazer"
+            ? "Grazing"
+            : "Foraging",
+        food.type === "carrion" ? 20 : 30,
+        food,
+      )
+    )
+      return { ok: false, reason: "Nothing you eat is close enough to reach." };
+    a.resource = w.food.indexOf(food);
+    a.doing = "Feeding";
+    return { ok: true };
+  }
+  const ang = hash(w.seed, a.id, w.time, "roam") * Math.PI * 2;
+  for (let i = 0; i < 6; i++) {
+    const turn = ang + i * 0.9;
+    const d = 8 + hash(w.seed, a.id, i, "roam-d") * 16;
+    const dest = p(a.x + Math.cos(turn) * d, a.z + Math.sin(turn) * d);
+    const moveAct =
+      s.mode === "air" ? "Flying" : s.mode === "water" ? "Swimming" : "Exploring";
+    if (act(w, a, moveAct, 18, dest)) {
+      a.doing = "Roaming";
+      return { ok: true };
+    }
+  }
+  return { ok: false, reason: "No open ground to roam onto from here." };
+}
+
 const cell = (a: Point) => Math.floor(a.x / 20) + Math.floor(a.z / 20) * 32;
 export function tick(w: World) {
   w.time++;
@@ -1825,6 +2072,15 @@ export function snapshot(w: World) {
         tall: f.ready <= w.time,
       })),
     history: (w.history ?? []).slice(-72),
+    agents: (w.seats ?? []).map((s) => ({
+      id: s.id,
+      body: s.body,
+      holder: s.holder,
+      name: s.name,
+      nature: s.nature,
+      runsOn: s.holder === "visitor" ? s.runsOn : s.holder === "away" ? "away" : "hosted",
+      aim: s.aim,
+    })),
     voices: [
       ...w.animals
         .filter((a) => live(a) && a.thought && a.thoughtAt != null)
@@ -2059,5 +2315,25 @@ export function hydrate(w: World) {
     climate(w);
   }
   w.version = 5;
+  // Unstick any fox left in a long hollow nap or orphaned idle timer on resume without touching valid walks
+  const focalFox = w.animals.find((a) => a.id === w.fox && live(a));
+  if (
+    focalFox &&
+    focalFox.path.length === 0 &&
+    ((!focalFox.plan && focalFox.until > w.time + 180) ||
+      (focalFox.doing === "Napping at Sunleaf Hollow" &&
+        (focalFox.until > w.time + 180 ||
+          (focalFox.food < 20 && focalFox.energy < 20))))
+  ) {
+    focalFox.plan = null;
+    focalFox.act = "Resting";
+    focalFox.doing = "";
+    focalFox.until = w.time;
+    focalFox.next = w.time + 1;
+    focalFox.food = Math.max(focalFox.food, 68);
+    focalFox.energy = Math.max(focalFox.energy, 72);
+    focalFox.comfort = Math.max(focalFox.comfort, 70);
+    focalFox.health = Math.max(focalFox.health, 90);
+  }
   return w;
 }

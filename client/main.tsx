@@ -79,6 +79,7 @@ type AiStatus = {
   villageTurns?: number;
   failures: number;
   lastAt: number;
+  cast?: boolean;
   recent: {
     id?: number;
     who: string;
@@ -944,17 +945,24 @@ function Details({
                         : data.ai.nextInSec
                           ? `Observing · next in ${data.ai.nextInSec}s`
                           : `Live · every ${Math.round(data.ai.intervalMs / 1000)}s`
-                      : "Autonomous rules"}
+                      : data.ai?.cast
+                        ? "Waiting for a model"
+                        : "Autonomous rules"}
                   </small>
                 </div>
                 {data.ai?.active ? (
                   <p className="muted">
-                    {data.ai.foxTurns} {foxNow} turns · {data.ai.wildlifeTurns} wildlife batches
-                    {data.ai.villageTurns ? ` · ${data.ai.villageTurns} village batches` : ""}
+                    {data.ai.cast
+                      ? `${data.ai.foxTurns} fox · ${data.ai.wildlifeTurns} animals · ${data.ai.villageTurns ?? 0} people`
+                      : `${data.ai.foxTurns} ${foxNow} turns · ${data.ai.wildlifeTurns} wildlife batches${
+                          data.ai.villageTurns ? ` · ${data.ai.villageTurns} village batches` : ""
+                        }`}
                   </p>
                 ) : (
                   <p className="muted">
-                    Running on autonomous ecosystem rules.
+                    {data.ai?.cast
+                      ? "The seated animals and people are waiting for their own model. Nothing chooses a job for them."
+                      : "Running on autonomous ecosystem rules."}
                   </p>
                 )}
                 {!!data.ai?.recent?.length && (
@@ -1187,8 +1195,10 @@ function Details({
             <h4>Thoughts & AI</h4>
             <p>
               {data.ai?.active
-                ? `Autonomous AI · ${data.ai.foxTurns + data.ai.wildlifeTurns + (data.ai.villageTurns ?? 0)} live decisions`
-                : "Autonomous ecosystem rules · every creature decides independently."}
+                ? `Live minds · ${data.ai.foxTurns + data.ai.wildlifeTurns + (data.ai.villageTurns ?? 0)} decisions`
+                : data.ai?.cast
+                  ? "A fox, an elephant, a tiger, a deer and four people each have their own mind. They act when a model answers. A visitor can bring an agent and live here too."
+                  : "Autonomous ecosystem rules · every creature decides independently."}
             </p>
             <h4>Read</h4>
             <p>

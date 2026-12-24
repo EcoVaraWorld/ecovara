@@ -16,6 +16,7 @@ const FORBIDDEN_PATHS = [
   /^FENN\.md$/i,
   /^\.env$/i,
   /^\.env\.(?!example$).+/i,
+  /^Posts for x\//i,
   /^(?:data|backups|dist|node_modules|test-results|\.git)\//i,
   /(^|\/)desktop\.ini$/i,
   /(^|\/)\.DS_Store$/,
@@ -25,6 +26,7 @@ const FORBIDDEN_PATHS = [
 
 const BINARY_EXT = new Set([
   ".png", ".jpg", ".jpeg", ".webp", ".gif", ".ico", ".mp3", ".wav", ".ogg",
+  ".mp4", ".mov", ".webm",
   ".woff", ".woff2", ".ttf", ".otf", ".pdf", ".zip", ".gz", ".bz2", ".xz", ".db",
 ]);
 
@@ -42,7 +44,7 @@ export const SECRET_PATTERNS = [
   { name: "Google API key", re: /AIza[0-9A-Za-z_-]{30,}/g },
   {
     name: "hardcoded secret value",
-    re: /(?:ADMIN_SECRET|OPENAI_API_KEY|TURNSTILE_SECRET|TURNSTILE_SITE_KEY|GROQ_API_KEY(?:_2|_KEYS)?|OPENCODE_API_KEY(?:_2|_KEYS)?|GEMINI_API_KEY|OPENROUTER_API_KEY|MISTRAL_API_KEY|AI_API_KEY|ALERT_WEBHOOK_URL)\s*[:=]\s*["']?[A-Za-z0-9_\-+/=]{12,}/g,
+    re: /(?:ADMIN_SECRET|OPENAI_API_KEY|TURNSTILE_SECRET|TURNSTILE_SITE_KEY|GROQ_API_KEY(?:_2|_KEYS)?|OPENCODE_API_KEY(?:_2|_KEYS)?|GEMINI_API_KEY|OPENROUTER_API_KEY|INFERWAY_API_KEY|MALIBU_API_KEY|MISTRAL_API_KEY|AI_API_KEY|ALERT_WEBHOOK_URL)\s*[:=]\s*["']?[A-Za-z0-9_\-+/=]{12,}/g,
   },
 ];
 

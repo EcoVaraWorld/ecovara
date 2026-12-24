@@ -116,7 +116,9 @@ export type HumanCommand =
   | { action: "socialize" }
   | { action: "heal" }
   | { action: "say"; text: string }
-  | { action: "wait"; minutes: number };
+  | { action: "wait"; minutes: number }
+  | { action: "sleep" }
+  | { action: "hunt" };
 
 export type Human = Point & {
   id: number;
@@ -396,6 +398,21 @@ function sayThought(w: World, h: Human, action: HumanAction) {
   humanNote(w, h, line, "thought");
 }
 
+/** A new person for a mind that just arrived. */
+export function admitHuman(w: World, name: string, female: boolean) {
+  return spawnHuman(w, {
+    name,
+    role: "forager",
+    female,
+    ageYears: 24,
+    homeHut: "hut-1",
+    household: 9,
+    at: p(80, 32),
+    founder: false,
+    arrived: true,
+  });
+}
+
 function spawnHuman(
   w: World,
   opts: {
@@ -409,6 +426,7 @@ function spawnHuman(
     partner?: number;
     at: Point;
     founder?: boolean;
+    arrived?: boolean;
   },
 ) {
   const id = w.nextId++;
@@ -474,9 +492,11 @@ function spawnHuman(
   humanNote(
     w,
     h,
-    opts.founder
-      ? `${h.name} settled in ${w.village.name} as a ${h.role}.`
-      : `${h.name} was born in ${w.village.name}.`,
+    opts.arrived
+      ? `${h.name} came to live in ${w.village.name}.`
+      : opts.founder
+        ? `${h.name} settled in ${w.village.name} as a ${h.role}.`
+        : `${h.name} was born in ${w.village.name}.`,
   );
   return h;
 }
@@ -686,6 +706,59 @@ export function applyHumanAction(
       }
       remember(h, "drink");
       h.lastResult = "drinking";
+      return { ok: true };
+    }
+    case "sleep": {
+      const home = hutPoint(w.village, h.homeHut);
+      const hutName =
+        buildingById(w.village, h.homeHut)?.name ?? w.village.name;
+      if (dist(h, home) > 1.2) {
+        if (
+          !startHumanWalk(w, h, "sleep", home, "Exploring", "Walking home to sleep", {
+            place: "hut",
+          })
+        )
+          return refuseHuman(w, h, "Cannot reach home.", `${h.name} could not get home to sleep.`);
+      } else {
+        startHumanDo(w, h, "sleep", 160, "Sleeping", "Asleep in " + hutName, {
+          place: "hut",
+        });
+      }
+      h.lastResult = "sleeping";
+      return { ok: true };
+    }
+    case "hunt": {
+      if (w.weather === 3 || w.weather === 4)
+        return refuseHuman(
+          w,
+          h,
+          "Too rainy to hunt.",
+          `${h.name} stayed out of the rain instead of hunting.`,
+        );
+      const prey = nearest(
+        h,
+        w.animals.filter((a) => {
+          if (a.dead !== undefined) return false;
+          if (!["Deer", "Boar", "Hare"].includes(a.kind)) return false;
+          if (dist(a, p(0, 10)) <= 16) return false;
+          return route(h, a, "land").length > 0;
+        }),
+        48,
+      );
+      if (!prey)
+        return refuseHuman(
+          w,
+          h,
+          "No deer, boar or hare is close enough to hunt.",
+          `${h.name} looked for game and found none in reach.`,
+        );
+      if (
+        !startHumanWalk(w, h, "hunt", prey, "Hunting", `Tracking ${prey.kind.toLowerCase()}`, {
+          target: prey.id,
+        })
+      )
+        return refuseHuman(w, h, "No way to that animal.", `${h.name} lost the trail.`);
+      h.lastResult = "hunting";
       return { ok: true };
     }
     case "gather": {
@@ -1431,6 +1504,14 @@ export function humanDecide(
   }
   if (w.time < h.until) {
     h.next = Math.min(w.time + 8, h.until);
+    return;
+  }
+
+  if (w.seats?.some((s) => s.body === "human" && s.id === h.id)) {
+    // The mind chooses. Exhaustion is the body, not a job list.
+    if (h.energy < 8 && !h.plan && h.act !== "Sleeping")
+      applyHumanAction(w, h, { action: "sleep" });
+    h.next = w.time + 2;
     return;
   }
 
