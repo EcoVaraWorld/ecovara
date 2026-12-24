@@ -1300,6 +1300,13 @@ function App() {
     [copied, setCopied] = useState(false),
     [copiedAgent, setCopiedAgent] = useState(false),
     [showLabels, setShowLabels] = useState(true),
+    [offerOpen, setOfferOpen] = useState(false),
+    [offerKind, setOfferKind] = useState<"food" | "seed" | "message">("food"),
+    [offerWhere, setOfferWhere] = useState<"jungle" | "village">("jungle"),
+    [offerFrom, setOfferFrom] = useState(""),
+    [offerFor, setOfferFor] = useState(""),
+    [offerText, setOfferText] = useState(""),
+    [offerNote, setOfferNote] = useState(""),
     [overlay, setOverlay] = useState<WorldOverlay>({
       bubbles: [],
       places: [],
@@ -1760,6 +1767,99 @@ function App() {
             ))}
           </nav>
           <div className={"camera" + (panel && panel !== "Roadmap" ? " shifted" : "")}>
+            <div className="santa-wrap">
+              <button
+                type="button"
+                className={"btn santa-gift" + (offerOpen ? " active" : "")}
+                aria-label="Leave a gift"
+                onClick={() => setOfferOpen((v) => !v)}
+              >
+                <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+                  <circle cx="18.2" cy="4.4" r="2.15" fill="#fff" />
+                  <path d="M6.2 13.4C7.2 7.2 10 4.2 14.2 4.1c2.4 0 4.3 1.3 5.2 2.6" fill="#e10600" />
+                  <path d="M4.2 13.2h15.2c.8 0 1.3.7 1.1 1.4-.4 1.2-1.4 2-2.6 2H6.4c-1.4 0-2.5-.9-2.6-2.1-.1-.7.2-1.3.4-1.3z" fill="#fff" />
+                  <path d="M7.1 16.6c.5 3.4 2.4 5.2 4.9 5.2s4.4-1.8 4.9-5.2c-1.5 1.1-3.1 1.7-4.9 1.7s-3.4-.6-4.9-1.7z" fill="#fff" />
+                  <circle cx="10.2" cy="15.2" r="0.7" fill="#e10600" />
+                  <circle cx="13.8" cy="15.2" r="0.7" fill="#e10600" />
+                </svg>
+                <span role="tooltip">Leave a gift</span>
+              </button>
+              {offerOpen && (
+                <form
+                  className="offer-dock glass"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    setOfferNote("Sending…");
+                    void fetch("/api/offer", {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({
+                        kind: offerKind,
+                        where: offerWhere,
+                        from: offerFrom,
+                        for: offerFor,
+                        text: offerText,
+                      }),
+                    })
+                      .then(async (res) => {
+                        const out = (await res.json()) as { ok?: boolean; why?: string; line?: string };
+                        if (out.ok) {
+                          setOfferNote(out.line || "It is in the world.");
+                          setOfferText("");
+                        } else {
+                          setOfferNote(out.why || "It was not taken.");
+                        }
+                      })
+                      .catch(() => setOfferNote("The world did not answer."));
+                  }}
+                >
+                  <div className="offer-kinds">
+                    {(["food", "seed", "message"] as const).map((kind) => (
+                      <button
+                        key={kind}
+                        type="button"
+                        className={offerKind === kind ? "on" : ""}
+                        onClick={() => setOfferKind(kind)}
+                      >
+                        {kind}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="offer-kinds">
+                    {(["jungle", "village"] as const).map((where) => (
+                      <button
+                        key={where}
+                        type="button"
+                        className={offerWhere === where ? "on" : ""}
+                        onClick={() => setOfferWhere(where)}
+                      >
+                        {where}
+                      </button>
+                    ))}
+                  </div>
+                  <input
+                    value={offerFrom}
+                    maxLength={24}
+                    placeholder="Your name"
+                    onChange={(event) => setOfferFrom(event.target.value)}
+                  />
+                  <input
+                    value={offerFor}
+                    maxLength={24}
+                    placeholder="For someone (optional)"
+                    onChange={(event) => setOfferFor(event.target.value)}
+                  />
+                  <input
+                    value={offerText}
+                    maxLength={140}
+                    placeholder={offerKind === "message" ? "A short message" : "A line with it (optional)"}
+                    onChange={(event) => setOfferText(event.target.value)}
+                  />
+                  <button type="submit">Send into the world</button>
+                  {offerNote && <p>{offerNote}</p>}
+                </form>
+              )}
+            </div>
             <Button
               name={copiedAgent ? "Copied agent.md URL" : "Bring your AI agent · Copy agent.md"}
               icon={copiedAgent ? Check : Bot}

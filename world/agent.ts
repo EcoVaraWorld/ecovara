@@ -6,6 +6,7 @@ import { applyAction, foxMood } from "./actions";
 import { part } from "./cycle";
 import { moodWord } from "./feelings";
 import { hasCode, hasLink, tidy } from "./gifts";
+import { giftLines } from "./offering";
 import { admitHuman, applyHumanAction, humanMood } from "./human";
 import { placeIds } from "./places";
 import { kinds, names, weatherNames, type Kind } from "./species";
@@ -324,6 +325,8 @@ export function situation(w: World, seat: Seat) {
         ".",
     );
   }
+  const gifts = giftLines(w, a ? "animal" : "human", who.name);
+  if (gifts) lines.push(gifts);
   const near = nearby(w, who, who.id);
   lines.push(near.length ? "Near: " + near.join("; ") + "." : "Nobody is close.");
   if (said.length) lines.push("Said aloud lately: " + said.join(" | "));

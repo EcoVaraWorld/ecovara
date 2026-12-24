@@ -185,6 +185,16 @@ export type Seat = {
   /** SHA-256 of the visitor key. Never sent to browsers. */
   token?: string;
 };
+/** Something a visitor left. The world keeps the thing. A mind may notice it. */
+export type Offering = {
+  id: string;
+  kind: "food" | "seed" | "message";
+  from: string;
+  text: string;
+  where: "jungle" | "village";
+  forName: string;
+  at: number;
+};
 export type World = {
   version: 1 | 2 | 3 | 4 | 5;
   seed: string;
@@ -207,6 +217,7 @@ export type World = {
   serial: number;
   aiFoxReadyUntil?: number;
   seats?: Seat[];
+  offerings?: Offering[];
 };
 export const hour = (w: World) => worldHour(w.origin + w.time);
 const pick = <T>(list: T[], v: number) => list[Math.floor(list.length * v)];
@@ -2072,6 +2083,7 @@ export function snapshot(w: World) {
         tall: f.ready <= w.time,
       })),
     history: (w.history ?? []).slice(-72),
+    offerings: (w.offerings ?? []).slice(-8),
     agents: (w.seats ?? []).map((s) => ({
       id: s.id,
       body: s.body,

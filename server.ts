@@ -18,6 +18,7 @@ import {
   seatCast,
   situation,
 } from "./world/agent";
+import { leaveOffering } from "./world/offering";
 import { day, seasonDays } from "./world/species";
 import { humanDemographyStats } from "./world/human";
 import { calendarDate, HOUR, part, moon, tide, sleepTime, worldClockSeconds } from "./world/cycle";
@@ -174,6 +175,7 @@ function fail(res: ServerResponse) {
 
 // ---- per-address counts: 600 reads and 30 writes a minute ----
 const hits = new Map<string, { read: number[]; write: number[] }>();
+const offerGap = new Map<string, number>();
 function limited(ip: string, write: boolean) {
   const nowMs = Date.now();
   const entry = hits.get(ip) ?? { read: [], write: [] };
@@ -380,7 +382,8 @@ const server = createServer(async (req, res) => {
       path === "/api/x/callback" ||
       path.startsWith("/api/admin") ||
       path === "/api/agent/join" ||
-      path === "/api/agent/act");
+      path === "/api/agent/act" ||
+      path === "/api/offer");
   if (path.startsWith("/api/") && limited(ip, write)) {
     res.writeHead(429, {
       ...worldHeaders,
@@ -475,6 +478,25 @@ function requestOrigin(req: IncomingMessage) {
           staticFile.endsWith("index.html") ? "no-cache" : "public, max-age=3600",
       },
     );
+  }
+
+  // ---- a visitor leaves food, seed, or a message in the living world ----
+  if (path === "/api/offer" && req.method === "POST") {
+    const nowMs = Date.now();
+    const last = offerGap.get(ip) ?? 0;
+    if (nowMs - last < 25_000) {
+      return json(res, 429, { ok: false, why: "Wait a moment before leaving another gift.", retry_in_seconds: Math.ceil((25_000 - (nowMs - last)) / 1000) });
+    }
+    let data: { kind?: string; from?: string; text?: string; where?: string; for?: string } = {};
+    try {
+      data = JSON.parse((await body(req, 16_000)).toString("utf8") || "{}");
+    } catch {
+      return json(res, 422, { ok: false, why: "Send JSON." });
+    }
+    const left = leaveOffering(w, data);
+    if (!left.ok) return json(res, 422, left);
+    offerGap.set(ip, nowMs);
+    return json(res, 200, { ok: true, line: left.line, offering: left.offering });
   }
 
   // ---- minds that come to live here ----
