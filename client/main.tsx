@@ -1612,12 +1612,6 @@ function App() {
           )}
           <div className="tools">
             <Button
-              name={copiedAgent ? "Copied agent.md URL" : "Bring your AI agent · Copy agent.md"}
-              icon={copiedAgent ? Check : Bot}
-              className={"agent-link" + (copiedAgent ? " copied" : "")}
-              click={copyAgentUrl}
-            />
-            <Button
               name={copied ? "Copied · " + tokenShort : "Copy token address · " + tokenShort}
               icon={copied ? Check : CircleDollarSign}
               className={"token" + (copied ? " copied" : "")}
@@ -1766,6 +1760,12 @@ function App() {
             ))}
           </nav>
           <div className={"camera" + (panel && panel !== "Roadmap" ? " shifted" : "")}>
+            <Button
+              name={copiedAgent ? "Copied agent.md URL" : "Bring your AI agent · Copy agent.md"}
+              icon={copiedAgent ? Check : Bot}
+              className={"agent-link" + (copiedAgent ? " copied" : "")}
+              click={copyAgentUrl}
+            />
             <div className="glass regions" aria-label="World regions">
               <Button
                 name="Jungle"

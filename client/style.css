@@ -152,21 +152,24 @@ header .btn [role="tooltip"] {
 .tools .btn.token svg {
   color: #ffdc85;
 }
-.tools .btn.agent-link svg {
-  color: #9de8b8;
-}
-.tools .btn.token.copied,
-.tools .btn.agent-link.copied {
+.tools .btn.token.copied {
   background: #3d5a3f;
   color: #fffdd3;
 }
-.tools .btn.agent-link.copied [role="tooltip"] {
-  display: none;
+.camera > .btn.agent-link {
+  margin-bottom: 6px;
+}
+.camera > .btn.agent-link svg {
+  color: #9de8b8;
+}
+.camera > .btn.agent-link.copied {
+  background: #3d5a3f;
+  color: #fffdd3;
 }
 .agent-toast {
   position: fixed;
-  top: 72px;
-  right: 16px;
+  top: 78px;
+  right: 30px;
   max-width: min(410px, calc(100vw - 32px));
   display: flex;
   align-items: center;
@@ -1341,6 +1344,9 @@ aside.roadmap section {
   .camera {
     bottom: 182px;
     gap: 6px;
+  }
+  .camera > .btn.agent-link {
+    margin-bottom: 2px;
   }
   .camera .btn {
     height: 36px;
