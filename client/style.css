@@ -160,6 +160,9 @@ header .btn [role="tooltip"] {
   background: #3d5a3f;
   color: #fffdd3;
 }
+.tools .btn.agent-link.copied [role="tooltip"] {
+  display: none;
+}
 .agent-toast {
   position: fixed;
   top: 72px;
@@ -586,6 +589,7 @@ progress::-webkit-progress-value {
   color: #cff6dc;
   font: inherit;
   font-size: 12px;
+  white-space: nowrap;
   cursor: pointer;
 }
 .pulse-ai-copy:hover {
@@ -595,6 +599,7 @@ progress::-webkit-progress-value {
 .pulse-ai-actions a {
   color: #b9da8a;
   font-size: 12px;
+  white-space: nowrap;
   text-decoration: none;
 }
 .pulse-ai-actions a:hover {

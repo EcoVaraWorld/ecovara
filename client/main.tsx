@@ -995,7 +995,7 @@ function Details({
                 <div className="pulse-ai-actions">
                   <button type="button" className="pulse-ai-copy" onClick={copyAgentUrl}>
                     {copiedAgent ? <Check size={13} /> : <Bot size={13} />}
-                    <span>{copiedAgent ? "Copied agent.md URL" : "Copy agent.md to bring your AI"}</span>
+                    <span>{copiedAgent ? "Copied agent.md" : "Copy agent.md URL"}</span>
                   </button>
                   <a href="/agent.md" target="_blank" rel="noreferrer">
                     Read guide
@@ -1217,7 +1217,7 @@ function Details({
             <div className="pulse-ai-actions">
               <button type="button" className="pulse-ai-copy" onClick={copyAgentUrl}>
                 {copiedAgent ? <Check size={13} /> : <Bot size={13} />}
-                <span>{copiedAgent ? "Copied agent.md URL" : "Bring your AI agent (Copy agent.md)"}</span>
+                <span>{copiedAgent ? "Copied agent.md" : "Copy agent.md URL"}</span>
               </button>
               <a href="/agent.md" target="_blank" rel="noreferrer">
                 /agent.md
@@ -1612,7 +1612,7 @@ function App() {
           )}
           <div className="tools">
             <Button
-              name={copiedAgent ? "Copied · " + agentMdUrl : "Bring your AI agent · Copy agent.md"}
+              name={copiedAgent ? "Copied agent.md URL" : "Bring your AI agent · Copy agent.md"}
               icon={copiedAgent ? Check : Bot}
               className={"agent-link" + (copiedAgent ? " copied" : "")}
               click={copyAgentUrl}
@@ -1662,7 +1662,7 @@ function App() {
               click={() => show("Roadmap")}
             />
           </div>
-          {copiedAgent && (
+          {copiedAgent && !panel && (
             <div className="agent-toast glass" role="status">
               <Check size={15} />
               <span>
