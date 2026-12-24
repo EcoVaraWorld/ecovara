@@ -42,6 +42,7 @@ import {
   Zap,
   Mail,
   CircleDollarSign,
+  Bot,
   Home,
   User,
   Trees,
@@ -464,6 +465,8 @@ function Details({
   select,
   go,
   inspectBuilding,
+  copyAgentUrl,
+  copiedAgent,
   close,
 }: {
   tab: string;
@@ -472,6 +475,8 @@ function Details({
   select: (n: number) => void;
   go: (pt: { x: number; z: number }) => void;
   inspectBuilding: (id: string) => void;
+  copyAgentUrl: () => void;
+  copiedAgent: boolean;
   close: () => void;
 }) {
   const foxNow = data.animals.find((b) => b.id === data.fox)?.name ?? "The fox";
@@ -987,6 +992,15 @@ function Details({
                     })}
                   </div>
                 )}
+                <div className="pulse-ai-actions">
+                  <button type="button" className="pulse-ai-copy" onClick={copyAgentUrl}>
+                    {copiedAgent ? <Check size={13} /> : <Bot size={13} />}
+                    <span>{copiedAgent ? "Copied agent.md URL" : "Copy agent.md to bring your AI"}</span>
+                  </button>
+                  <a href="/agent.md" target="_blank" rel="noreferrer">
+                    Read guide
+                  </a>
+                </div>
               </div>
               {!!data.history?.length && (() => {
                 const pts = data.history;
@@ -1200,6 +1214,15 @@ function Details({
                   ? "A fox, an elephant, a tiger, a deer and four people each have their own mind. They act when a model answers. A visitor can bring an agent and live here too."
                   : "Autonomous ecosystem rules · every creature decides independently."}
             </p>
+            <div className="pulse-ai-actions">
+              <button type="button" className="pulse-ai-copy" onClick={copyAgentUrl}>
+                {copiedAgent ? <Check size={13} /> : <Bot size={13} />}
+                <span>{copiedAgent ? "Copied agent.md URL" : "Bring your AI agent (Copy agent.md)"}</span>
+              </button>
+              <a href="/agent.md" target="_blank" rel="noreferrer">
+                /agent.md
+              </a>
+            </div>
             <h4>Read</h4>
             <p>
               <a href="/docs" target="_blank" rel="noreferrer">
@@ -1275,6 +1298,7 @@ function App() {
     [offline, disconnect] = useState(false),
     [error, setError] = useState(false),
     [copied, setCopied] = useState(false),
+    [copiedAgent, setCopiedAgent] = useState(false),
     [showLabels, setShowLabels] = useState(true),
     [overlay, setOverlay] = useState<WorldOverlay>({
       bubbles: [],
@@ -1297,14 +1321,22 @@ function App() {
       : null;
   const id = useRef(0),
     lastFox = useRef(0),
-    copyTimer = useRef(0);
-  async function copyToken() {
+    copyTimer = useRef(0),
+    agentCopyTimer = useRef(0);
+  const agentMdUrl =
+    typeof window !== "undefined" ? `${window.location.origin}/agent.md` : "https://ecovara.world/agent.md";
+  async function copyWithTimer(
+    text: string,
+    setDone: (v: boolean) => void,
+    timerRef: { current: number },
+    ms = 1800,
+  ) {
     try {
       if (navigator.clipboard && window.isSecureContext) {
-        await navigator.clipboard.writeText(tokenCA);
+        await navigator.clipboard.writeText(text);
       } else {
         const field = document.createElement("textarea");
-        field.value = tokenCA;
+        field.value = text;
         field.setAttribute("readonly", "");
         field.style.position = "fixed";
         field.style.top = "-1000px";
@@ -1314,14 +1346,22 @@ function App() {
         document.execCommand("copy");
         field.remove();
       }
-      setCopied(true);
-      window.clearTimeout(copyTimer.current);
-      copyTimer.current = window.setTimeout(() => setCopied(false), 1800);
+      setDone(true);
+      window.clearTimeout(timerRef.current);
+      timerRef.current = window.setTimeout(() => setDone(false), ms);
     } catch {
-      setCopied(false);
+      setDone(false);
     }
   }
-  useEffect(() => () => window.clearTimeout(copyTimer.current), []);
+  const copyToken = () => copyWithTimer(tokenCA, setCopied, copyTimer);
+  const copyAgentUrl = () => copyWithTimer(agentMdUrl, setCopiedAgent, agentCopyTimer, 2800);
+  useEffect(
+    () => () => {
+      window.clearTimeout(copyTimer.current);
+      window.clearTimeout(agentCopyTimer.current);
+    },
+    [],
+  );
   const dataRef = useRef<Data | undefined>(undefined);
   dataRef.current = data;
   function select(n: number) {
@@ -1572,6 +1612,12 @@ function App() {
           )}
           <div className="tools">
             <Button
+              name={copiedAgent ? "Copied · " + agentMdUrl : "Bring your AI agent · Copy agent.md"}
+              icon={copiedAgent ? Check : Bot}
+              className={"agent-link" + (copiedAgent ? " copied" : "")}
+              click={copyAgentUrl}
+            />
+            <Button
               name={copied ? "Copied · " + tokenShort : "Copy token address · " + tokenShort}
               icon={copied ? Check : CircleDollarSign}
               className={"token" + (copied ? " copied" : "")}
@@ -1616,6 +1662,17 @@ function App() {
               click={() => show("Roadmap")}
             />
           </div>
+          {copiedAgent && (
+            <div className="agent-toast glass" role="status">
+              <Check size={15} />
+              <span>
+                Copied <code>{agentMdUrl}</code> — send to your AI agent to join &amp; live here (never share credentials)
+              </span>
+              <a href="/agent.md" target="_blank" rel="noreferrer">
+                Open
+              </a>
+            </div>
+          )}
           {offline && <div className="status">Reconnecting to the forest…</div>}
           {!free &&
             a.thought &&
@@ -1759,7 +1816,7 @@ function App() {
           </div>
           <Social />
           <span className="sr-only" role="status">
-            {copied ? "Token address copied" : ""}
+            {copied ? "Token address copied" : copiedAgent ? "Agent guide URL copied" : ""}
           </span>
           {panel && (
             <Details
@@ -1769,6 +1826,8 @@ function App() {
               a={a}
               select={select}
               inspectBuilding={inspectBuilding}
+              copyAgentUrl={copyAgentUrl}
+              copiedAgent={copiedAgent}
               go={(pt) => {
                 viewer.current?.go(pt);
                 setFree(true);

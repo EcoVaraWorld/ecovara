@@ -152,9 +152,46 @@ header .btn [role="tooltip"] {
 .tools .btn.token svg {
   color: #ffdc85;
 }
-.tools .btn.token.copied {
+.tools .btn.agent-link svg {
+  color: #9de8b8;
+}
+.tools .btn.token.copied,
+.tools .btn.agent-link.copied {
   background: #3d5a3f;
   color: #fffdd3;
+}
+.agent-toast {
+  position: fixed;
+  top: 72px;
+  right: 16px;
+  max-width: min(410px, calc(100vw - 32px));
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 13px;
+  border-radius: 12px;
+  font-size: 12.5px;
+  color: #f4f1df;
+  z-index: 6;
+  box-shadow: 0 8px 24px #00000045;
+}
+.agent-toast svg {
+  color: #9de8b8;
+  flex-shrink: 0;
+}
+.agent-toast code {
+  color: #ffea9c;
+  font-size: 11.5px;
+}
+.agent-toast a {
+  color: #9de8b8;
+  font-weight: 600;
+  text-decoration: none;
+  margin-left: auto;
+  white-space: nowrap;
+}
+.agent-toast a:hover {
+  text-decoration: underline;
 }
 .sr-only {
   position: absolute;
@@ -528,6 +565,40 @@ progress::-webkit-progress-value {
   margin-top: 8px;
   border-top: 1px solid #ffffff18;
   padding-top: 6px;
+}
+.pulse-ai-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 9px;
+  padding-top: 8px;
+  border-top: 1px solid #ffffff18;
+}
+.pulse-ai-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid #9de8b844;
+  background: #9de8b81a;
+  color: #cff6dc;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.pulse-ai-copy:hover {
+  background: #9de8b830;
+  color: #ffffff;
+}
+.pulse-ai-actions a {
+  color: #b9da8a;
+  font-size: 12px;
+  text-decoration: none;
+}
+.pulse-ai-actions a:hover {
+  text-decoration: underline;
 }
 .pulse-ai-row {
   display: flex;

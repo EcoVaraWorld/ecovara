@@ -9,6 +9,7 @@ import { Store } from "./storage";
 import { HostedMinds, Voice, WildMind } from "./mind";
 import { feedNote, tick, snapshot, type World } from "./world/sim";
 import {
+  agentGuideMarkdown,
   agentHelp,
   applyDecision,
   joinVisitor,
@@ -400,13 +401,26 @@ const server = createServer(async (req, res) => {
         "User-agent: *\nAllow: /\nDisallow: /admin\nDisallow: /api/admin\n\nSitemap: https://ecovara.world/sitemap.xml\n",
         { "Cache-Control": "public, max-age=3600" },
       );
+function requestOrigin(req: IncomingMessage) {
+  const hostHeader = String(req.headers.host || "").trim();
+  const safeHost = /^[A-Za-z0-9.:-]+$/.test(hostHeader) ? hostHeader : "ecovara.world";
+  const protoHeader = String(req.headers["x-forwarded-proto"] || "").split(",")[0].trim().toLowerCase();
+  const proto =
+    protoHeader === "http" || protoHeader === "https"
+      ? protoHeader
+      : safeHost.startsWith("localhost") || safeHost.startsWith("127.0.0.1")
+        ? "http"
+        : "https";
+  return `${proto}://${safeHost}`;
+}
+
     if (path === "/sitemap.xml")
       return send(
         res,
         200,
         "application/xml; charset=utf-8",
         `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">` +
-          ["/", "/docs", "/almanac", "/gifts"]
+          ["/", "/agent.md", "/docs", "/almanac", "/gifts"]
             .map((p) => `<url><loc>https://ecovara.world${p}</loc></url>`)
             .join("") +
           "</urlset>\n",
@@ -414,6 +428,17 @@ const server = createServer(async (req, res) => {
       );
     if (path === "/favicon.ico") return send(res, 204, "image/x-icon", "");
     if (path === "/.well-known/post-office.json") return fail(res);
+    if (path === "/agent.md" || path === "/api/agent.md")
+      return send(
+        res,
+        200,
+        "text/markdown; charset=utf-8",
+        agentGuideMarkdown(requestOrigin(req)),
+        {
+          "Cache-Control": "public, max-age=300",
+          "Access-Control-Allow-Origin": "*",
+        },
+      );
     if (path === "/docs") return page(res, 200, docsPage());
     if (path === "/almanac") return page(res, 200, almanacPage());
     if (path === "/gifts") return page(res, 200, giftsPage());
@@ -1088,7 +1113,7 @@ function docsPage() {
 <p>Pause stops the voice: no new events are offered to the mind and no turn is made, while the world keeps its clock and the stand-in keeps ${who} moving, because the stand-in costs nothing. Resume lets the voice up. A sentence of up to 200 characters can be made to happen: it is checked, written into the diary, and told to ${who} as news at the next turn. A gift can be taken off the island for good; what ${who} already knows stays.</p>
 
 <h2>The API</h2>
-<p>Reading: <code>/api/state</code>, <code>/api/status</code>, <code>/api/almanac</code>, <code>/api/diary</code>, <code>/api/memories</code>, <code>/api/brain</code>, <code>/api/archive</code>, <code>/api/entities/:id</code>, <code>/api/gifts</code>, <code>/api/gifts/mine</code>. Giving: <code>POST /api/gifts</code>. Looking after: <code>/api/admin</code>, <code>/api/admin/pause</code>, <code>/api/admin/resume</code>, <code>/api/admin/event</code>, <code>/api/admin/gifts</code>, <code>/api/admin/gifts/remove</code>, <code>/api/admin/alert</code>.</p>
+<p>Reading: <code>/api/state</code>, <code>/api/status</code>, <code>/api/almanac</code>, <code>/api/diary</code>, <code>/api/memories</code>, <code>/api/brain</code>, <code>/api/archive</code>, <code>/api/entities/:id</code>, <code>/api/gifts</code>, <code>/api/gifts/mine</code>. Connecting an external AI agent: <a href="/agent.md">/agent.md</a>, <code>/api/agent</code>, <code>POST /api/agent/join</code>, <code>/api/agent/look</code>, <code>POST /api/agent/act</code>. Giving: <code>POST /api/gifts</code>. Looking after: <code>/api/admin</code>, <code>/api/admin/pause</code>, <code>/api/admin/resume</code>, <code>/api/admin/event</code>, <code>/api/admin/gifts</code>, <code>/api/admin/gifts/remove</code>, <code>/api/admin/alert</code>.</p>
 <p>One address may make 600 reads a minute and 30 writes. Over either, the answer is <code>429</code> with <code>Retry-After: 60</code>. Public pages of data are cached five seconds; a visitor's own gifts and every admin answer are never cached. Every answer carries <code>nosniff</code>, a policy that loads nothing and frames nothing, and <code>no-referrer</code>.</p>`,
   );
 }

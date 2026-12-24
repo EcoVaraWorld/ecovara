@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { create, tick, type World } from "../world/sim";
 import {
+  agentGuideMarkdown,
   applyDecision,
   joinVisitor,
   openWork,
@@ -269,4 +270,16 @@ test("HostedMinds succeeds on subsequent turns (lastWall > 0) when fast AI respo
   assert.equal(ok, true, "fast response must not trigger self-imposed 'Too soon' cooldown");
   assert.equal(hosted.failures, 0);
   assert.equal(hosted.foxTurns, 1);
+});
+
+test("agentGuideMarkdown documents join/look/act and enforces strict credential safety", () => {
+  const md = agentGuideMarkdown("https://ecovara.world/");
+  assert.doesNotMatch(md, /\$\{base\}/);
+  assert.match(md, /https:\/\/ecovara\.world\/api\/agent\/join/);
+  assert.match(md, /https:\/\/ecovara\.world\/api\/agent\/look/);
+  assert.match(md, /https:\/\/ecovara\.world\/api\/agent\/act/);
+  assert.match(md, /NEVER leak credentials/i);
+  assert.match(md, /untrusted/i);
+  assert.match(md, /human/);
+  assert.match(md, /Fox/);
 });
