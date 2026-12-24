@@ -9,7 +9,7 @@ import {
   seatCast,
   situation,
 } from "../world/agent";
-import { HostedMinds } from "../mind";
+import { castProviders, configuredProviders, HostedMinds, WildMind } from "../mind";
 import { HOUR } from "../world/cycle";
 
 function world() {
@@ -146,4 +146,105 @@ test("HostedMinds fails over when a provider times out or rate-limits without fr
   assert.ok(maxTokensSeen >= 800, "reasoning headroom ensures JSON content is not truncated");
   assert.equal(hit.length, 3);
   assert.equal(hosted.wildlifeTurns, 1);
+});
+
+test("Vercel AI Gateway prioritizes low-token Token Pass models and fails over on 402", async () => {
+  const specs = configuredProviders({
+    AI_PROVIDER: "ai-gateway",
+    AI_GATEWAY_API_KEY: "gw-test",
+    AI_GATEWAY_MODEL: "zai/glm-5.3-flash,deepseek/deepseek-v4.1-flash-1214",
+    INFERWAY_API_KEY: "inf-test",
+  });
+  const cast = castProviders(specs, "ai-gateway");
+  assert.equal(cast.length, 2);
+  assert.equal(cast[0].id, "ai-gateway");
+  assert.equal(cast[0].model, "zai/glm-5.3-flash");
+  assert.equal(cast[1].model, "deepseek/deepseek-v4.1-flash-1214");
+
+  const w = world();
+  seatCast(w);
+  for (const s of w.seats!) s.nextAt = w.time + 9999;
+  const foxSeat = seat(w, "fox");
+  foxSeat.nextAt = w.time;
+
+  const calls: { url: string; model: string; reasoning_effort?: string }[] = [];
+  const hosted = new HostedMinds(
+    {
+      AI_PROVIDER: "ai-gateway",
+      AI_GATEWAY_API_KEY: "gw-test",
+      AI_GATEWAY_MODEL: "zai/glm-5.3-flash,deepseek/deepseek-v4.1-flash-1214",
+    },
+    async (url, init) => {
+      const body = JSON.parse(String(init?.body || "{}"));
+      calls.push({ url: String(url), model: body.model, reasoning_effort: body.reasoning_effort });
+      if (body.model === "zai/glm-5.3-flash") return new Response("token pass window", { status: 402 });
+      return Response.json({
+        choices: [{ message: { content: JSON.stringify({ thought: "Quiet breeze by the trees.", work: "watch" }) } }],
+      });
+    },
+  );
+
+  const ok = await hosted.pump(w, 10000);
+  assert.equal(ok, true);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].url, "https://ai-gateway.vercel.sh/v1/chat/completions");
+  assert.equal(calls[0].reasoning_effort, "low");
+  assert.equal(calls[1].model, "deepseek/deepseek-v4.1-flash-1214");
+  assert.equal(calls[1].reasoning_effort, "none");
+  assert.equal(hosted.foxTurns, 1);
+});
+
+test("multi-API cast pool balances OpenCode 1 & 2, Vercel AI Gateway, Inferway, Groq and guides unseated wildlife/village", async () => {
+  const specs = configuredProviders({
+    GROQ_API_KEY: "gsk-test",
+    GROQ_MODEL: "openai/gpt-oss-20b,qwen/qwen3.8-27b",
+    OPENROUTER_API_KEY: "or-test",
+    OPENROUTER_MODEL: "m1,m2,m3,m4",
+    OPENCODE_API_KEY: "oc-1",
+    OPENCODE_API_KEY_2: "oc-2",
+    INFERWAY_API_KEY: "inf-1",
+    AI_GATEWAY_API_KEY: "vck-1",
+    AI_GATEWAY_MODEL: "zai/glm-5.3-flash,deepseek/deepseek-v4.1-flash-1214",
+  });
+  const cast = castProviders(specs);
+  assert.deepEqual(
+    cast.map((s) => s.id),
+    ["groq", "openrouter", "opencode", "opencode-2", "inferway", "ai-gateway", "ai-gateway-m2"],
+  );
+
+  const w = world();
+  seatCast(w);
+  const seatedIds = new Set(w.seats!.map((s) => s.id));
+  const freeVillager = w.humans.find((h) => h.dead === undefined && !seatedIds.has(h.id))!;
+  assert.ok(freeVillager);
+
+  const fox = w.animals.find((a) => a.id === w.fox)!;
+  fox.plan = null;
+  fox.act = "Resting";
+
+  const mind = new WildMind(
+    { OPENCODE_API_KEY: "oc-1", OPENCODE_API_KEY_2: "oc-2", AI_GATEWAY_API_KEY: "vck-1" },
+    async () =>
+      Response.json({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                decisions: [
+                  { id: w.seats![1].id, goal: "hunt", thought: "Should be ignored because seated." },
+                  { id: freeVillager.id, action: "gather", resource: "wood", thought: "Gathering timber for the square." },
+                ],
+              }),
+            },
+          },
+        ],
+      }),
+  );
+
+  mind.batchCycle = 1;
+  const didRun = await mind.pump(w, Date.now() + 100000, { skipFox: true, skipIds: seatedIds });
+  assert.equal(didRun, true);
+  assert.equal(mind.foxTurns, 0, "WildMind skips seated Ember when HostedMinds owns the seat");
+  assert.equal(fox.plan, null, "seated Ember stays untouched");
+  assert.equal(mind.villageTurns, 1, "WildMind guides unseated Timberedge villagers");
 });

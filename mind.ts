@@ -138,6 +138,21 @@ export function configuredProviders(
       }),
     );
 
+  const agKey = env.AI_GATEWAY_API_KEY || env.VERCEL_AI_GATEWAY_API_KEY;
+  const agModels = (env.AI_GATEWAY_MODEL || "zai/glm-5.3-flash")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (agKey)
+    agModels.forEach((model, mIdx) =>
+      list.push({
+        id: mIdx === 0 ? "ai-gateway" : `ai-gateway-m${mIdx + 1}`,
+        url: "https://ai-gateway.vercel.sh/v1/chat/completions",
+        key: agKey,
+        model,
+      }),
+    );
+
   if (env.AI_BASE_URL)
     list.push({
       id: "custom",
@@ -146,7 +161,7 @@ export function configuredProviders(
       model: env.AI_MODEL || "llama3.2",
     });
 
-  const preferred = (env.AI_PROVIDER || "").toLowerCase();
+  const preferred = normalizeProviderId(env.AI_PROVIDER);
   if (preferred) {
     list.sort((a, b) =>
       a.id.startsWith(preferred) === b.id.startsWith(preferred)
@@ -159,10 +174,53 @@ export function configuredProviders(
   return list;
 }
 
-/** Inferway and Malibu share a 1M-token day. The cast uses only those when they are set. */
-export function castProviders(all: ProviderSpec[]) {
-  const roomy = all.filter((p) => p.id.startsWith("inferway") || p.id.startsWith("malibu"));
-  return roomy.length ? roomy : all;
+function normalizeProviderId(raw?: string) {
+  const p = (raw || "").trim().toLowerCase();
+  return p === "vercel" ? "ai-gateway" : p;
+}
+
+/**
+ * When AI_PROVIDER is set, pin cast routing to that provider family first.
+ * Otherwise build a balanced cast pool across all configured API families/keys
+ * so multi-model providers (like 8x OpenRouter) don't crowd out the pool.
+ */
+export function castProviders(all: ProviderSpec[], preferredProvider?: string) {
+  const pref = normalizeProviderId(preferredProvider);
+  if (pref) {
+    const matched = all.filter((p) => p.id.startsWith(pref));
+    if (matched.length) return matched;
+  }
+  const bySlot = new Map<string, number>();
+  const balanced: ProviderSpec[] = [];
+  for (const spec of all) {
+    const slot = spec.id.replace(/(?:-\d+)?-m\d+$/, "");
+    const limit = spec.id.startsWith("ai-gateway") ? 2 : 1;
+    const seen = bySlot.get(slot) ?? 0;
+    if (seen < limit) {
+      bySlot.set(slot, seen + 1);
+      balanced.push(spec);
+    }
+  }
+  return balanced.length ? balanced : all;
+}
+
+function markCooldown(
+  skipUntil: Map<string, number>,
+  spec: ProviderSpec,
+  outcome: number | "parse" | "error",
+  now: number,
+) {
+  const long = typeof outcome === "number" && [401, 402, 403, 404, 429].includes(outcome);
+  skipUntil.set(`${spec.id}:${spec.model}`, now + (long ? 30 : 3) * 60 * 1000);
+}
+
+function reasoningEffortFor(spec: ProviderSpec): "none" | "low" | undefined {
+  if (spec.model.includes("gpt-oss")) return "low";
+  if (spec.id.startsWith("ai-gateway")) {
+    if (spec.model.includes("deepseek-v4")) return "none";
+    if (spec.model.includes("glm-5.3")) return "low";
+  }
+  return undefined;
 }
 
 export function check(raw: string) {
@@ -516,6 +574,7 @@ export class WildMind {
 
     for (let step = 0; step < ready.length; step++) {
       const spec = ready[(start + step) % ready.length];
+      const effort = reasoningEffortFor(spec);
       try {
         const res = await this.request(spec.url, {
           method: "POST",
@@ -528,26 +587,29 @@ export class WildMind {
           body: JSON.stringify({
             model: spec.model,
             temperature: 0.4,
-            max_tokens: /gpt-oss|qwen|glm|nemotron|intellect/i.test(spec.model)
-              ? Math.max(maxTokens, 800)
-              : maxTokens,
-            ...(spec.model.includes("gpt-oss") ? { reasoning_effort: "low" } : {}),
+            max_tokens: spec.id.startsWith("ai-gateway")
+              ? Math.max(maxTokens, 550)
+              : /gpt-oss|qwen|glm|nemotron|intellect/i.test(spec.model)
+                ? Math.max(maxTokens, 850)
+                : maxTokens,
+            ...(effort ? { reasoning_effort: effort } : {}),
             response_format: { type: "json_object" },
             messages,
           }),
         });
-        if ([401, 403, 404, 429].includes(res.status)) {
-          this.skipUntil.set(`${spec.id}:${spec.model}`, now + 30 * 60 * 1000);
+        if (!res.ok) {
+          markCooldown(this.skipUntil, spec, res.status, now);
           continue;
         }
-        if (!res.ok) continue;
         const json = (await res.json()) as {
           choices?: { message?: { content?: string | null } }[];
         };
         const raw = json.choices?.[0]?.message?.content ?? "";
         const data = parseJsonObject(raw);
         if (data) return { spec, data };
+        markCooldown(this.skipUntil, spec, "parse", now);
       } catch {
+        markCooldown(this.skipUntil, spec, "error", now);
         continue;
       }
     }
@@ -556,12 +618,17 @@ export class WildMind {
   }
 
   /** Step at most one sparse AI turn per tick when providers are configured. */
-  async pump(w: World, now = Date.now()): Promise<boolean> {
+  async pump(
+    w: World,
+    now = Date.now(),
+    opts?: { skipFox?: boolean; skipIds?: Set<number> },
+  ): Promise<boolean> {
     if (this.busy || !this.providers(now).length) return false;
     const cadence = this.intervalMs();
     const fox = w.animals.find((a) => a.id === w.fox && a.dead === undefined);
 
     if (
+      !opts?.skipFox &&
       fox &&
       !fox.plan &&
       fox.act !== "Sleeping" &&
@@ -582,10 +649,10 @@ export class WildMind {
       const runVillage = this.batchCycle++ % 2 === 1;
       try {
         if (runVillage) {
-          const ok = await this.planVillage(w, now);
+          const ok = await this.planVillage(w, now, opts?.skipIds);
           if (ok) return true;
         }
-        return await this.planWildlife(w, now);
+        return await this.planWildlife(w, now, opts?.skipIds);
       } finally {
         this.busy = false;
       }
@@ -700,9 +767,9 @@ export class WildMind {
   }
 
   /** Batch up to 5 different non-fox species in ONE single AI call. */
-  async planWildlife(w: World, now = Date.now()): Promise<boolean> {
+  async planWildlife(w: World, now = Date.now(), skipIds?: Set<number>): Promise<boolean> {
     const liveAnimals = w.animals.filter(
-      (a) => a.dead === undefined && a.id !== w.fox,
+      (a) => a.dead === undefined && a.id !== w.fox && !skipIds?.has(a.id),
     );
     if (!liveAnimals.length) return false;
 
@@ -816,7 +883,7 @@ export class WildMind {
   }
 
   /** Batch up to 3 awake free villagers in ONE AI call so farm tending, harvesting & building match season and time of day. */
-  async planVillage(w: World, now = Date.now()): Promise<boolean> {
+  async planVillage(w: World, now = Date.now(), skipIds?: Set<number>): Promise<boolean> {
     if (!w.humans?.length || w.weather === 3 || w.weather === 4) return false;
     const cal = calendarDate(w.origin, w.time);
     const isNight = cal.hour >= 21.5 || cal.hour < 5.5;
@@ -825,6 +892,7 @@ export class WildMind {
     const candidates = w.humans.filter(
       (h) =>
         h.dead === undefined &&
+        !skipIds?.has(h.id) &&
         !h.carrying &&
         (!h.plan || h.plan.action === "wait") &&
         h.act !== "Sleeping" &&
@@ -1000,8 +1068,9 @@ export class HostedMinds {
     if (!all.length) return false;
     const isReady = (p: ProviderSpec) =>
       (this.skipUntil.get(p.id + ":" + p.model) ?? 0) <= now;
-    const primary = castProviders(all).filter(isReady);
-    const backup = all.filter((p) => !castProviders(all).includes(p) && isReady(p));
+    const castOnly = castProviders(all, this.env.AI_PROVIDER);
+    const primary = castOnly.filter(isReady);
+    const backup = all.filter((p) => !castOnly.includes(p) && isReady(p));
     const seat = hostedDue(w)[0];
     if (!seat) return false;
     const hosted = (w.seats ?? []).filter((s) => s.holder === "hosted");
@@ -1019,6 +1088,7 @@ export class HostedMinds {
     seat.nextAt = w.time + 12;
     try {
       for (const spec of candidates) {
+        const effort = reasoningEffortFor(spec);
         try {
           const res = await this.request(spec.url, {
             method: "POST",
@@ -1031,8 +1101,8 @@ export class HostedMinds {
             body: JSON.stringify({
               model: spec.model,
               temperature: 0.7,
-              max_tokens: 800,
-              ...(spec.model.includes("gpt-oss") ? { reasoning_effort: "low" } : {}),
+              max_tokens: spec.id.startsWith("ai-gateway") ? 350 : 800,
+              ...(effort ? { reasoning_effort: effort } : {}),
               response_format: { type: "json_object" },
               messages: [
                 {
@@ -1050,12 +1120,8 @@ export class HostedMinds {
               ],
             }),
           });
-          if ([401, 403, 404, 429].includes(res.status)) {
-            this.skipUntil.set(spec.id + ":" + spec.model, now + 30 * 60 * 1000);
-            continue;
-          }
           if (!res.ok) {
-            this.skipUntil.set(spec.id + ":" + spec.model, now + 3 * 60 * 1000);
+            markCooldown(this.skipUntil, spec, res.status, now);
             continue;
           }
           const json = (await res.json()) as {
@@ -1063,7 +1129,7 @@ export class HostedMinds {
           };
           const data = parseJsonObject(json.choices?.[0]?.message?.content ?? "");
           if (!data) {
-            this.skipUntil.set(spec.id + ":" + spec.model, now + 3 * 60 * 1000);
+            markCooldown(this.skipUntil, spec, "parse", now);
             continue;
           }
           const say = data.say as { to?: string; words?: string } | undefined;
@@ -1108,7 +1174,7 @@ export class HostedMinds {
           if (this.recent.length > 16) this.recent = this.recent.slice(-16);
           return true;
         } catch {
-          this.skipUntil.set(spec.id + ":" + spec.model, now + 3 * 60 * 1000);
+          markCooldown(this.skipUntil, spec, "error", now);
           continue;
         }
       }

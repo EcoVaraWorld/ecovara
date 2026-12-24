@@ -79,9 +79,30 @@ const clients = new Set<ServerResponse>();
 const voice = new Voice((e, s) => store.replace(w, e, s));
 const wildMind = new WildMind();
 const hosted = new HostedMinds();
+const aiStatus = (castOn: boolean) => {
+  const h = hosted.publicStatus(w);
+  const wm = wildMind.publicStatus();
+  if (!castOn) return wm;
+  if (!wildMind.enabled()) return h;
+  return {
+    active: h.active || wm.active,
+    cast: true as const,
+    phase: h.phase === "thinking" || wm.phase === "thinking" ? "thinking" : "observing",
+    nextInSec: Math.min(h.nextInSec, wm.nextInSec),
+    intervalMs: h.intervalMs,
+    foxTurns: h.foxTurns + wm.foxTurns,
+    wildlifeTurns: h.wildlifeTurns + wm.wildlifeTurns,
+    villageTurns: h.villageTurns + wm.villageTurns,
+    failures: h.lastAt >= wm.lastAt ? h.failures : wm.failures,
+    lastAt: Math.max(h.lastAt, wm.lastAt),
+    recent: [...h.recent, ...wm.recent]
+      .sort((a, b) => b.at - a.at)
+      .slice(0, 10),
+  };
+};
 const frame = () => {
   const castOn = !!w.seats?.some((s) => s.holder === "hosted");
-  const ai = castOn ? hosted.publicStatus(w) : wildMind.publicStatus();
+  const ai = aiStatus(castOn);
   return JSON.stringify({
     ...snapshot(w),
     voice: castOn ? (ai.active ? "Live AI" : "Waiting") : ai.active ? "Live AI" : "Local",
@@ -1228,6 +1249,14 @@ setInterval(() => {
   if (!paused) {
     if (castOn) {
       void hosted.pump(w, nowMs);
+      if (wildMind.enabled() && !hosted.busy) {
+        const skipIds = new Set(
+          (w.seats ?? [])
+            .filter((s) => s.holder === "hosted" || s.holder === "visitor")
+            .map((s) => s.id),
+        );
+        void wildMind.pump(w, nowMs, { skipFox: true, skipIds });
+      }
     } else if (wildMind.enabled()) {
       void wildMind.pump(w, nowMs);
     } else {
