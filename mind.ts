@@ -528,8 +528,8 @@ export class WildMind {
           body: JSON.stringify({
             model: spec.model,
             temperature: 0.4,
-            max_tokens: spec.model.includes("gpt-oss")
-              ? Math.max(maxTokens, 650)
+            max_tokens: /gpt-oss|qwen|glm|nemotron|intellect/i.test(spec.model)
+              ? Math.max(maxTokens, 800)
               : maxTokens,
             ...(spec.model.includes("gpt-oss") ? { reasoning_effort: "low" } : {}),
             response_format: { type: "json_object" },
@@ -1027,11 +1027,11 @@ export class HostedMinds {
               "Content-Type": "application/json",
               ...(spec.extraHeaders || {}),
             },
-            signal: AbortSignal.timeout(12000),
+            signal: AbortSignal.timeout(14000),
             body: JSON.stringify({
               model: spec.model,
               temperature: 0.7,
-              max_tokens: spec.model.includes("gpt-oss") ? 650 : 120,
+              max_tokens: 800,
               ...(spec.model.includes("gpt-oss") ? { reasoning_effort: "low" } : {}),
               response_format: { type: "json_object" },
               messages: [
@@ -1039,7 +1039,7 @@ export class HostedMinds {
                   role: "system",
                   content:
                     "You are one living body in ECOVARA. You know only the situation. " +
-                    "Reply with one JSON object. thought is one short sentence and is required. " +
+                    "Reply with one JSON object. thought is required and must be one short sentence of 5 to 12 words. " +
                     "work, if you set it, must be one of the open works. " +
                     "say is {to, words} for someone near you. feel is {who, change} with change from -15 to 15. " +
                     "aim and remember are short lines you choose to keep. " +

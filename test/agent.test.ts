@@ -113,14 +113,17 @@ test("HostedMinds fails over when a provider times out or rate-limits without fr
   suriSeat.nextAt = w.time;
 
   const hit: string[] = [];
+  let maxTokensSeen = 0;
   const hosted = new HostedMinds(
     {
       INFERWAY_API_KEY: "inf-test",
       MALIBU_API_KEY: "mal-test",
       GROQ_API_KEY: "groq-test",
     },
-    async (url) => {
+    async (url, init) => {
       hit.push(String(url));
+      const body = JSON.parse(String(init?.body || "{}"));
+      maxTokensSeen = Math.max(maxTokensSeen, Number(body.max_tokens || 0));
       if (String(url).includes("malibu")) throw new Error("timeout");
       if (String(url).includes("inferway")) return new Response("rate limit", { status: 429 });
       return Response.json({
@@ -140,6 +143,7 @@ test("HostedMinds fails over when a provider times out or rate-limits without fr
 
   const ok = await hosted.pump(w, 10000);
   assert.equal(ok, true, "fails over seamlessly from timed-out/429 endpoints to healthy backup");
+  assert.ok(maxTokensSeen >= 800, "reasoning headroom ensures JSON content is not truncated");
   assert.equal(hit.length, 3);
   assert.equal(hosted.wildlifeTurns, 1);
 });
